@@ -1,0 +1,567 @@
+{
+  "rel-amazon": {
+    "name": "rel-amazon",
+    "manifest_version": 1,
+    "description": "Amazon product reviews: customers, products, and time-stamped reviews and ratings across the Amazon catalog.",
+    "val_timestamp": "2015-10-01",
+    "test_timestamp": "2016-01-01",
+    "tables": {
+      "review": {
+        "pkey": null,
+        "time_col": "review_time",
+        "fkeys": {
+          "customer_id": "customer",
+          "product_id": "product"
+        }
+      },
+      "product": {
+        "pkey": "product_id",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "customer": {
+        "pkey": "customer_id",
+        "time_col": null,
+        "fkeys": {}
+      }
+    }
+  },
+  "rel-amazon/tasks/item-churn": {
+    "name": "item-churn",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Churn for a product is 1 if the product recieves at least one review in the time window, else 0.",
+    "entity_table": "product",
+    "entity_col": "product_id",
+    "target_col": "churn",
+    "time_col": "timestamp",
+    "timedelta": "91 days",
+    "sql": "SELECT\n    timestamp,\n    product_id,\n    CAST(\n        NOT EXISTS (\n            SELECT 1\n            FROM review\n            WHERE\n                review.product_id = product.product_id AND\n                review_time > timestamp AND\n                review_time <= timestamp + INTERVAL '{timedelta}'\n        ) AS INTEGER\n    ) AS churn\nFROM\n    timestamps,\n    product,\nWHERE\n    EXISTS (\n        SELECT 1\n        FROM review\n        WHERE\n            review.product_id = product.product_id AND\n            review_time > timestamp - INTERVAL '{timedelta}' AND\n            review_time <= timestamp\n    )",
+    "manifest_version": 1
+  },
+  "rel-amazon/tasks/user-churn": {
+    "name": "user-churn",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Churn for a customer is 1 if the customer does not review any product in the time window, else 0.",
+    "entity_table": "customer",
+    "entity_col": "customer_id",
+    "target_col": "churn",
+    "time_col": "timestamp",
+    "timedelta": "91 days",
+    "sql": "SELECT\n    timestamp,\n    customer_id,\n    CAST(\n        NOT EXISTS (\n            SELECT 1\n            FROM review\n            WHERE\n                review.customer_id = customer.customer_id AND\n                review_time > timestamp AND\n                review_time <= timestamp + INTERVAL '{timedelta}'\n        ) AS INTEGER\n    ) AS churn\nFROM\n    timestamps,\n    customer,\nWHERE\n    EXISTS (\n        SELECT 1\n        FROM review\n        WHERE\n            review.customer_id = customer.customer_id AND\n            review_time > timestamp - INTERVAL '{timedelta}' AND\n            review_time <= timestamp\n    )",
+    "manifest_version": 1
+  },
+  "rel-avito": {
+    "name": "rel-avito",
+    "manifest_version": 1,
+    "description": "Avito online classifieds: users, ads, search queries, and impression / click / visit streams.",
+    "val_timestamp": "2015-05-08",
+    "test_timestamp": "2015-05-14",
+    "tables": {
+      "VisitStream": {
+        "pkey": null,
+        "time_col": "ViewDate",
+        "fkeys": {
+          "UserID": "UserInfo",
+          "AdID": "AdsInfo"
+        }
+      },
+      "AdsInfo": {
+        "pkey": "AdID",
+        "time_col": null,
+        "fkeys": {
+          "LocationID": "Location",
+          "CategoryID": "Category"
+        }
+      },
+      "SearchStream": {
+        "pkey": null,
+        "time_col": "SearchDate",
+        "fkeys": {
+          "SearchID": "SearchInfo",
+          "AdID": "AdsInfo"
+        }
+      },
+      "SearchInfo": {
+        "pkey": "SearchID",
+        "time_col": "SearchDate",
+        "fkeys": {
+          "UserID": "UserInfo",
+          "LocationID": "Location",
+          "CategoryID": "Category"
+        }
+      },
+      "Category": {
+        "pkey": "CategoryID",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "PhoneRequestsStream": {
+        "pkey": null,
+        "time_col": "PhoneRequestDate",
+        "fkeys": {
+          "UserID": "UserInfo",
+          "AdID": "AdsInfo"
+        }
+      },
+      "UserInfo": {
+        "pkey": "UserID",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "Location": {
+        "pkey": "LocationID",
+        "time_col": null,
+        "fkeys": {}
+      }
+    }
+  },
+  "rel-avito/tasks/user-clicks": {
+    "name": "user-clicks",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Predict whether the each customer will click on more than one ads in the next 4 days.",
+    "entity_table": "UserInfo",
+    "entity_col": "UserID",
+    "target_col": "num_click",
+    "time_col": "timestamp",
+    "timedelta": "4 days",
+    "sql": "SELECT\n    search_ads.UserID,\n    t.timestamp,\n    COALESCE(COUNT(search_ads.AdID), 0) > 1 AS num_click\nFROM\n    timestamps t\nLEFT JOIN\n(\n    (\n        UserInfo\n            LEFT JOIN\n        SearchInfo\n            ON\n        UserInfo.UserID == SearchInfo.UserID\n    ) user_search_info\n    LEFT JOIN\n        SearchStream\n    ON\n        user_search_info.SearchID == SearchStream.SearchID AND\n        SearchStream.IsClick == 1.0\n) search_ads\nON\n    search_ads.SearchDate > t.timestamp AND\n    search_ads.SearchDate <= t.timestamp + INTERVAL '{timedelta}'\nGROUP BY\n    t.timestamp,\n    search_ads.UserID",
+    "manifest_version": 1
+  },
+  "rel-avito/tasks/user-visits": {
+    "name": "user-visits",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Predict whether each customer will visit more than one ad in the next 4 days.",
+    "entity_table": "UserInfo",
+    "entity_col": "UserID",
+    "target_col": "num_click",
+    "time_col": "timestamp",
+    "timedelta": "4 days",
+    "sql": "SELECT\n    visit_ads.UserID,\n    t.timestamp,\n    COALESCE(COUNT(DISTINCT visit_ads.AdID), 0) > 1 AS num_click\nFROM\n    timestamps t\nLEFT JOIN\n(\n        UserInfo\n    LEFT JOIN\n        VisitStream\n    ON\n        UserInfo.UserID == VisitStream.UserID\n) visit_ads\nON\n    visit_ads.ViewDate > t.timestamp AND\n    visit_ads.ViewDate <= t.timestamp + INTERVAL '{timedelta}'\nGROUP BY\n    t.timestamp,\n    visit_ads.UserID",
+    "manifest_version": 1
+  },
+  "rel-event": {
+    "name": "rel-event",
+    "manifest_version": 1,
+    "description": "Event recommendation: users, events, attendance records, and social and interest signals.",
+    "val_timestamp": "2012-11-21",
+    "test_timestamp": "2012-11-29",
+    "tables": {
+      "user_friends": {
+        "pkey": null,
+        "time_col": null,
+        "fkeys": {
+          "user": "users",
+          "friend": "users"
+        }
+      },
+      "event_interest": {
+        "pkey": null,
+        "time_col": "timestamp",
+        "fkeys": {
+          "event": "events",
+          "user": "users"
+        }
+      },
+      "event_attendees": {
+        "pkey": null,
+        "time_col": "start_time",
+        "fkeys": {
+          "event": "events",
+          "user_id": "users"
+        }
+      },
+      "users": {
+        "pkey": "user_id",
+        "time_col": "joinedAt",
+        "fkeys": {}
+      },
+      "events": {
+        "pkey": "event_id",
+        "time_col": "start_time",
+        "fkeys": {
+          "user_id": "users"
+        }
+      }
+    }
+  },
+  "rel-event/tasks/user-ignore": {
+    "name": "user-ignore",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Predict whether a user will ignore more than 2 event invitations in the next 7 days.",
+    "entity_table": "users",
+    "entity_col": "user",
+    "target_col": "target",
+    "time_col": "timestamp",
+    "timedelta": "7 days",
+    "sql": "SELECT\n    t.timestamp AS timestamp,\n    CAST(event_attendees.user_id AS BIGINT) AS user,\n    CASE\n        WHEN SUM(CASE WHEN event_attendees.status = 'invited' THEN 1 ELSE 0 END) > 2 THEN 1\n        ELSE 0\n    END AS target\nFROM\n    timestamps t\nLEFT JOIN\n    event_attendees\nON\n    event_attendees.start_time > t.timestamp AND\n    event_attendees.start_time <= t.timestamp + INTERVAL '{timedelta}'\nWHERE\n    event_attendees.user_id IS NOT NULL\nGROUP BY\n    t.timestamp,\n    event_attendees.user_id",
+    "manifest_version": 1
+  },
+  "rel-event/tasks/user-repeat": {
+    "name": "user-repeat",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Predict whether a user will attend an event in the next 7 days if they have already attended an event in the last 14 days.",
+    "entity_table": "users",
+    "entity_col": "user",
+    "target_col": "target",
+    "time_col": "timestamp",
+    "timedelta": "7 days",
+    "sql": "WITH tb AS (\n    SELECT\n        t.timestamp AS timestamp,\n        event_attendees.user_id AS user,\n        MAX(CASE WHEN event_attendees.status IN ('yes', 'maybe') THEN 1 ELSE 0 END) AS target\n    FROM\n        timestamps t\n    LEFT JOIN\n        event_attendees\n    ON\n        event_attendees.start_time > t.timestamp AND\n        event_attendees.start_time <= t.timestamp + INTERVAL '{timedelta}'\n    GROUP BY\n        t.timestamp,\n        event_attendees.user_id\n),\nprev AS (\n    SELECT DISTINCT\n        t.timestamp AS timestamp,\n        event_attendees.user_id AS user\n    FROM\n        timestamps t\n    JOIN\n        event_attendees\n    ON\n        event_attendees.start_time > t.timestamp - INTERVAL '{timedelta}' * 2 AND\n        event_attendees.start_time <= t.timestamp AND\n        event_attendees.status IN ('yes', 'maybe')\n)\nSELECT\n    tb.timestamp,\n    CAST(tb.user AS BIGINT) AS user,\n    tb.target\nFROM\n    tb\nJOIN\n    prev\nON\n    prev.timestamp = tb.timestamp AND prev.user = tb.user\nWHERE\n    tb.user IS NOT NULL",
+    "manifest_version": 1
+  },
+  "rel-f1": {
+    "name": "rel-f1",
+    "manifest_version": 1,
+    "description": "Formula 1 motorsport database: races, drivers, constructors, circuits, race results, qualifying, and championship standings.",
+    "val_timestamp": "2005-01-01",
+    "test_timestamp": "2010-01-01",
+    "tables": {
+      "races": {
+        "pkey": "raceId",
+        "time_col": "date",
+        "fkeys": {
+          "circuitId": "circuits"
+        }
+      },
+      "qualifying": {
+        "pkey": "qualifyId",
+        "time_col": "date",
+        "fkeys": {
+          "raceId": "races",
+          "driverId": "drivers",
+          "constructorId": "constructors"
+        }
+      },
+      "constructor_standings": {
+        "pkey": "constructorStandingsId",
+        "time_col": "date",
+        "fkeys": {
+          "raceId": "races",
+          "constructorId": "constructors"
+        }
+      },
+      "standings": {
+        "pkey": "driverStandingsId",
+        "time_col": "date",
+        "fkeys": {
+          "raceId": "races",
+          "driverId": "drivers"
+        }
+      },
+      "constructors": {
+        "pkey": "constructorId",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "drivers": {
+        "pkey": "driverId",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "constructor_results": {
+        "pkey": "constructorResultsId",
+        "time_col": "date",
+        "fkeys": {
+          "raceId": "races",
+          "constructorId": "constructors"
+        }
+      },
+      "circuits": {
+        "pkey": "circuitId",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "results": {
+        "pkey": "resultId",
+        "time_col": "date",
+        "fkeys": {
+          "raceId": "races",
+          "driverId": "drivers",
+          "constructorId": "constructors"
+        }
+      }
+    }
+  },
+  "rel-f1/tasks/driver-dnf": {
+    "name": "driver-dnf",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Predict the if each driver will DNF (not finish) a race in the next 1 month.",
+    "entity_table": "drivers",
+    "entity_col": "driverId",
+    "target_col": "did_not_finish",
+    "time_col": "date",
+    "timedelta": "30 days",
+    "num_eval_timestamps": 40,
+    "sql": "SELECT\n    t.timestamp as date,\n    re.driverId as driverId,\n    MAX(CASE WHEN re.statusId != 1 THEN 1 ELSE 0 END) AS did_not_finish\nFROM\n    timestamps t\nLEFT JOIN\n    results re\nON\n    re.date <= t.timestamp + INTERVAL '{timedelta}'\n    and re.date  > t.timestamp\nWHERE\n    re.driverId IN (\n        SELECT DISTINCT driverId\n        FROM results\n        WHERE date > t.timestamp - INTERVAL '1 year'\n        -- KNOWN ISSUE (https://github.com/stanford-star/relbench/issues/402): no upper bound `date <= t.timestamp`, so drivers whose only races are after t.timestamp leak in. Kept as-is for comparability.\n    )\nGROUP BY t.timestamp, re.driverId",
+    "manifest_version": 1
+  },
+  "rel-f1/tasks/driver-top3": {
+    "name": "driver-top3",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Predict if each driver will qualify in the top-3 for a race within the next 1 month.",
+    "entity_table": "drivers",
+    "entity_col": "driverId",
+    "target_col": "qualifying",
+    "time_col": "date",
+    "timedelta": "30 days",
+    "num_eval_timestamps": 40,
+    "sql": "SELECT\n    t.timestamp as date,\n    qu.driverId as driverId,\n    CAST(\n        CASE WHEN MIN(qu.position) <= 3 THEN 1 ELSE 0 END AS BIGINT\n    ) AS qualifying\nFROM\n    timestamps t\nLEFT JOIN\n    qualifying qu\nON\n    qu.date <= t.timestamp + INTERVAL '{timedelta}'\n    and qu.date > t.timestamp\nWHERE\n    qu.driverId IN (\n        SELECT DISTINCT driverId\n        FROM qualifying\n        WHERE date > t.timestamp - INTERVAL '1 year'\n    )\nGROUP BY t.timestamp, qu.driverId",
+    "manifest_version": 1
+  },
+  "rel-hm": {
+    "name": "rel-hm",
+    "manifest_version": 1,
+    "description": "H&M e-commerce: customers, articles, and time-stamped purchase transactions.",
+    "val_timestamp": "2020-09-07",
+    "test_timestamp": "2020-09-14",
+    "tables": {
+      "transactions": {
+        "pkey": null,
+        "time_col": "t_dat",
+        "fkeys": {
+          "customer_id": "customer",
+          "article_id": "article"
+        }
+      },
+      "article": {
+        "pkey": "article_id",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "customer": {
+        "pkey": "customer_id",
+        "time_col": null,
+        "fkeys": {}
+      }
+    }
+  },
+  "rel-hm/tasks/user-churn": {
+    "name": "user-churn",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Predict the churn for a customer (no transactions) in the next week.",
+    "entity_table": "customer",
+    "entity_col": "customer_id",
+    "target_col": "churn",
+    "time_col": "timestamp",
+    "timedelta": "7 days",
+    "sql": "SELECT\n    timestamp,\n    customer_id,\n    CAST(\n        NOT EXISTS (\n            SELECT 1\n            FROM transactions\n            WHERE\n                transactions.customer_id = customer.customer_id AND\n                t_dat > timestamp AND\n                t_dat <= timestamp + INTERVAL '{timedelta}'\n        ) AS INTEGER\n    ) AS churn\nFROM\n    timestamps,\n    customer,\nWHERE\n    EXISTS (\n        SELECT 1\n        FROM transactions\n        WHERE\n            transactions.customer_id = customer.customer_id AND\n            t_dat > timestamp - INTERVAL '{timedelta}' AND\n            t_dat <= timestamp\n    )",
+    "manifest_version": 1
+  },
+  "rel-stack": {
+    "name": "rel-stack",
+    "manifest_version": 1,
+    "description": "Stack Exchange Q&A: users, posts, comments, votes, badges, and post links.",
+    "val_timestamp": "2020-10-01",
+    "test_timestamp": "2021-01-01",
+    "tables": {
+      "badges": {
+        "pkey": "Id",
+        "time_col": "Date",
+        "fkeys": {
+          "UserId": "users"
+        }
+      },
+      "votes": {
+        "pkey": "Id",
+        "time_col": "CreationDate",
+        "fkeys": {
+          "PostId": "posts",
+          "UserId": "users"
+        }
+      },
+      "users": {
+        "pkey": "Id",
+        "time_col": "CreationDate",
+        "fkeys": {}
+      },
+      "comments": {
+        "pkey": "Id",
+        "time_col": "CreationDate",
+        "fkeys": {
+          "UserId": "users",
+          "PostId": "posts"
+        }
+      },
+      "posts": {
+        "pkey": "Id",
+        "time_col": "CreationDate",
+        "fkeys": {
+          "OwnerUserId": "users",
+          "ParentId": "posts"
+        }
+      },
+      "postLinks": {
+        "pkey": "Id",
+        "time_col": "CreationDate",
+        "fkeys": {
+          "PostId": "posts",
+          "RelatedPostId": "posts"
+        }
+      },
+      "postHistory": {
+        "pkey": "Id",
+        "time_col": "CreationDate",
+        "fkeys": {
+          "PostId": "posts",
+          "UserId": "users"
+        }
+      }
+    }
+  },
+  "rel-stack/tasks/user-badge": {
+    "name": "user-badge",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Predict if each user will receive in a new badge the next 2 years.",
+    "entity_table": "users",
+    "entity_col": "UserId",
+    "target_col": "WillGetBadge",
+    "time_col": "timestamp",
+    "timedelta": "91 days",
+    "sql": "SELECT\n    timestamp,\n    CAST(UserId AS BIGINT) AS UserId,\n    WillGetBadge\nFROM (\nSELECT\n    t.timestamp,\n    u.Id as UserId,\nCASE WHEN\n    COUNT(b.Id) >= 1 THEN 1 ELSE 0 END AS WillGetBadge\nFROM\n    timestamps t\nLEFT JOIN\n    users u\nON\n    u.CreationDate <= t.timestamp\nLEFT JOIN\n    badges b\nON\n    u.Id = b.UserID\n    AND b.Date > t.timestamp\n    AND b.Date <= t.timestamp + INTERVAL '{timedelta}'\nGROUP BY\n    t.timestamp,\n    u.Id\n)\nWHERE UserId IS NOT NULL",
+    "manifest_version": 1
+  },
+  "rel-stack/tasks/user-engagement": {
+    "name": "user-engagement",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Predict if a user will make any votes/posts/comments in the next 3 months.",
+    "entity_table": "users",
+    "entity_col": "OwnerUserId",
+    "target_col": "contribution",
+    "time_col": "timestamp",
+    "timedelta": "91 days",
+    "sql": "WITH\nALL_ENGAGEMENT AS (\n    SELECT\n        p.id,\n        p.owneruserid as userid,\n        p.creationdate\n    FROM\n        posts p\n    UNION\n    SELECT\n        v.id,\n        v.userid,\n        v.creationdate\n    FROM\n        votes v\n    UNION\n    SELECT\n        c.id,\n        c.userid,\n        c.creationdate\n    FROM\n        comments c\n),\n\nACTIVE_USERS AS (\n     SELECT\n        t.timestamp,\n        u.id,\n        count(distinct a.id) as n_engagement\n    FROM timestamps t\n    CROSS JOIN users u\n    LEFT JOIN all_engagement a\n    ON u.id = a.UserId\n        and a.CreationDate <= t.timestamp\n    WHERE u.id != -1\n    -- KNOWN ISSUE (https://github.com/stanford-star/relbench/issues/402): no filter `u.CreationDate <= t.timestamp`, so users registered after t.timestamp can be included. Kept as-is for comparability.\n    GROUP BY t.timestamp, u.id\n )\n    SELECT\n        u.timestamp,\n        u.id as OwnerUserId,\n        IF(count(distinct a.id) >= 1, 1, 0) as contribution\n    FROM\n        active_users u\n    LEFT JOIN\n        all_engagement a\n    ON\n        u.id = a.UserId AND\n        a.CreationDate > u.timestamp AND\n        a.CreationDate <= u.timestamp + INTERVAL '{timedelta}'\n    where\n        u.n_engagement >= 1\n    GROUP BY\n        u.timestamp, u.id\n;",
+    "manifest_version": 1
+  },
+  "rel-trial": {
+    "name": "rel-trial",
+    "manifest_version": 1,
+    "description": "ClinicalTrials.gov clinical trials: studies, outcomes, adverse events, eligibilities, sponsors, conditions, and facilities.",
+    "val_timestamp": "2020-01-01",
+    "test_timestamp": "2021-01-01",
+    "tables": {
+      "conditions_studies": {
+        "pkey": "id",
+        "time_col": "date",
+        "fkeys": {
+          "nct_id": "studies",
+          "condition_id": "conditions"
+        }
+      },
+      "interventions": {
+        "pkey": "intervention_id",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "drop_withdrawals": {
+        "pkey": "id",
+        "time_col": "date",
+        "fkeys": {
+          "nct_id": "studies"
+        }
+      },
+      "outcome_analyses": {
+        "pkey": "id",
+        "time_col": "date",
+        "fkeys": {
+          "nct_id": "studies",
+          "outcome_id": "outcomes"
+        }
+      },
+      "sponsors_studies": {
+        "pkey": "id",
+        "time_col": "date",
+        "fkeys": {
+          "nct_id": "studies",
+          "sponsor_id": "sponsors"
+        }
+      },
+      "facilities_studies": {
+        "pkey": "id",
+        "time_col": "date",
+        "fkeys": {
+          "nct_id": "studies",
+          "facility_id": "facilities"
+        }
+      },
+      "eligibilities": {
+        "pkey": "id",
+        "time_col": "date",
+        "fkeys": {
+          "nct_id": "studies"
+        }
+      },
+      "interventions_studies": {
+        "pkey": "id",
+        "time_col": "date",
+        "fkeys": {
+          "nct_id": "studies",
+          "intervention_id": "interventions"
+        }
+      },
+      "outcomes": {
+        "pkey": "id",
+        "time_col": "date",
+        "fkeys": {
+          "nct_id": "studies"
+        }
+      },
+      "facilities": {
+        "pkey": "facility_id",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "reported_event_totals": {
+        "pkey": "id",
+        "time_col": "date",
+        "fkeys": {
+          "nct_id": "studies"
+        }
+      },
+      "sponsors": {
+        "pkey": "sponsor_id",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "studies": {
+        "pkey": "nct_id",
+        "time_col": "start_date",
+        "fkeys": {}
+      },
+      "conditions": {
+        "pkey": "condition_id",
+        "time_col": null,
+        "fkeys": {}
+      },
+      "designs": {
+        "pkey": "id",
+        "time_col": "date",
+        "fkeys": {
+          "nct_id": "studies"
+        }
+      }
+    }
+  },
+  "rel-trial/tasks/study-outcome": {
+    "name": "study-outcome",
+    "kind": "forecast",
+    "task_type": "binary_classification",
+    "description": "Predict if the trials in the next 1 year will achieve its primary outcome.",
+    "entity_table": "studies",
+    "entity_col": "nct_id",
+    "target_col": "outcome",
+    "time_col": "timestamp",
+    "timedelta": "365 days",
+    "sql": "WITH TRIAL_INFO AS (\n    SELECT\n        oa.nct_id,\n        oa.p_value,\n        s.start_date,\n        oa.date\n    FROM outcome_analyses oa\n    LEFT JOIN outcomes o\n    ON oa.outcome_id = o.id\n    LEFT JOIN studies s\n    ON s.nct_id = o.nct_id\n    where (oa.p_value_modifier is null or oa.p_value_modifier != '>')\n    and oa.p_value >=0\n    and oa.p_value <=1\n    and o.outcome_type = 'Primary'\n)\n\nSELECT\n    t.timestamp,\n    tr.nct_id,\n    CASE\n        WHEN MIN(tr.p_value) <= 0.05 THEN 1\n        ELSE 0\n    END AS outcome\nFROM timestamps t\nLEFT JOIN TRIAL_INFO tr\nON tr.start_date <= t.timestamp\n    and tr.date > t.timestamp\n    and tr.date <= t.timestamp + INTERVAL '{timedelta}'\nWHERE tr.nct_id is not null\nGROUP BY t.timestamp, tr.nct_id;",
+    "manifest_version": 1
+  }
+}
