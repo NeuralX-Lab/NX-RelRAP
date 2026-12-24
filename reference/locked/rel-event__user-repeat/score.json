@@ -1,0 +1,8 @@
+{
+  "task": "rel-event/user-repeat",
+  "decision": "EARLY_STOPPING_CHOSEN",
+  "wilcoxon_pvalue": 0.8271353157235488,
+  "early_stopping_baseline": 82.43983957219253,
+  "train_val_refit_all": 82.38636363636364,
+  "wilcoxon_refit_gate": 82.43983957219253
+}

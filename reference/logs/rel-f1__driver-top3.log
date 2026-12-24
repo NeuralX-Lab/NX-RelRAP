@@ -1,0 +1,2 @@
+rel-f1/driver-top3 | n_val=588 n_test=726 active_branches=24 drop_residual=False
+{'task': 'rel-f1/driver-top3', 'decision': 'EARLY_STOPPING_CHOSEN', 'wilcoxon_pvalue': 0.6158518195152283, 'early_stopping_baseline': 92.47360994983276, 'train_val_refit_all': 92.46577132107024, 'wilcoxon_refit_gate': 92.47360994983276}

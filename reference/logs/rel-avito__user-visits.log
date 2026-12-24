@@ -1,0 +1,2 @@
+rel-avito/user-visits | n_val=29979 n_test=36129 active_branches=12 drop_residual=True
+{'task': 'rel-avito/user-visits', 'decision': 'TRAIN_VAL_REFIT_CHOSEN', 'wilcoxon_pvalue': 0.008056640625, 'early_stopping_baseline': 67.31596592593641, 'train_val_refit_all': 67.64801727799255, 'wilcoxon_refit_gate': 67.64801727799255}

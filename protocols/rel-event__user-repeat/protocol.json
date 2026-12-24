@@ -1,0 +1,27 @@
+{
+  "task": "rel-event/user-repeat",
+  "official_argv": [
+    "examples/relational/relbench/main.py",
+    "--dataset",
+    "<CE_DATA>/rel-event",
+    "--task",
+    "user-repeat",
+    "--context_size",
+    "1000",
+    "--context_mode",
+    "rnd",
+    "--num_neighbors",
+    "4",
+    "4",
+    "--num_estimators",
+    "8",
+    "--num_lags",
+    "20",
+    "--seed",
+    "0",
+    "--text_dim",
+    "0",
+    "--batch_size",
+    "512"
+  ]
+}

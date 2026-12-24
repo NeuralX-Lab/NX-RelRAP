@@ -1,0 +1,8 @@
+{
+  "task": "rel-f1/driver-dnf",
+  "decision": "EARLY_STOPPING_CHOSEN",
+  "wilcoxon_pvalue": 0.8678285479545593,
+  "early_stopping_baseline": 84.42785341336065,
+  "train_val_refit_all": 84.21119406626654,
+  "wilcoxon_refit_gate": 84.42785341336065
+}

@@ -1,0 +1,27 @@
+{
+  "task": "rel-stack/user-engagement",
+  "official_argv": [
+    "examples/relational/relbench/main.py",
+    "--dataset",
+    "<CE_DATA>/rel-stack",
+    "--task",
+    "user-engagement",
+    "--context_size",
+    "20000",
+    "--context_mode",
+    "rnd",
+    "--num_neighbors",
+    "8",
+    "8",
+    "--num_estimators",
+    "8",
+    "--num_lags",
+    "20",
+    "--seed",
+    "0",
+    "--text_dim",
+    "32",
+    "--batch_size",
+    "2048"
+  ]
+}

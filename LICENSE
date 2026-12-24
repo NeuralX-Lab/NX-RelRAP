@@ -1,0 +1,76 @@
+RelRAP Non-Commercial Research and Education License
+Version 1.0
+
+Relational Retrieval-Augmented Prediction (RelRAP)
+Neural-X Lab
+Institute of AI for Industries, Chinese Academy of Sciences
+
+1. Scope
+
+This license covers the original RelRAP source code and documentation
+distributed with it (the "Materials"). Each copyright holder grants the
+permissions below only for the portions of the Materials that the holder
+has authority to license.
+
+2. Permitted uses
+
+Subject to these terms, you have a worldwide, non-exclusive, royalty-free
+license to use, run, copy, modify, and share the Materials, in original or
+modified form, solely for non-commercial research and education. This
+includes teaching, independent evaluation, benchmarking, and reproducing
+reported results for those purposes.
+
+You may publish your research findings and benchmark scores. If you
+include copies of the Materials in a publication or a replication package,
+the conditions in Section 4 apply to those copies.
+
+3. Commercial use
+
+Commercial use requires separate prior written permission from the
+relevant copyright holders. This requirement applies equally to original
+and modified versions of the Materials.
+
+Commercial use includes using the Materials to develop, test, improve,
+or operate a commercial product or service, provide paid consulting or
+hosted services, or support internal business operations. It also includes
+selling or licensing the Materials for a fee. An internal deployment can
+be commercial even when no fee is charged to end users.
+
+The purpose of the use determines whether it is commercial. An
+organization's legal status alone does not determine eligibility.
+
+4. Sharing and attribution
+
+When sharing the Materials, you must include this license, retain the
+applicable copyright and attribution notices, and clearly mark any files
+you have changed. Identify RelRAP as the source and distinguish your
+changes from the original work.
+
+You may share the Materials only for the purposes in Section 2. You may
+not offer the covered portions under terms that authorize commercial use
+without the written permission required by Section 3.
+
+5. Third-party materials and independent rights
+
+Third-party code, models, weights, and datasets remain subject to their
+own terms. This includes third-party code incorporated into other files.
+See STEP2_KUMO/LICENSE, STEP2_KUMO/THIRD_PARTY_LICENSES.md, and the
+applicable file headers, LICENSE files, and NOTICE files.
+
+This license does not limit rights granted independently under those
+terms, applicable law, or the GitHub Terms of Service, including the
+right to view and fork a public repository on GitHub.
+
+6. Reservation of rights
+
+The copyright holders retain all rights they have not expressly granted.
+This license grants no right to use the names or marks of the authors
+or their institutions to imply endorsement.
+
+7. Disclaimer
+
+To the extent permitted by applicable law, the Materials are provided
+"as is", without warranties of any kind, including warranties of
+merchantability, fitness for a particular purpose, or non-infringement.
+To the extent permitted by applicable law, the authors and copyright
+holders are not liable for damages arising from the use of the Materials.

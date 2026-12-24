@@ -1,0 +1,2 @@
+rel-stack/user-engagement | n_val=85838 n_test=88137 active_branches=24 drop_residual=False
+{'task': 'rel-stack/user-engagement', 'decision': 'TRAIN_VAL_REFIT_CHOSEN', 'wilcoxon_pvalue': 0.00016117095947265625, 'early_stopping_baseline': 90.0610408904285, 'train_val_refit_all': 90.19479393671307, 'wilcoxon_refit_gate': 90.19479393671307}

@@ -1,0 +1,2 @@
+rel-amazon/item-churn | n_val=177689 n_test=166842 active_branches=24 drop_residual=False
+{'task': 'rel-amazon/item-churn', 'decision': 'TRAIN_VAL_REFIT_CHOSEN', 'wilcoxon_pvalue': 1.7881393432617188e-07, 'early_stopping_baseline': 82.65344166748119, 'train_val_refit_all': 82.85891769015528, 'wilcoxon_refit_gate': 82.85891769015528}

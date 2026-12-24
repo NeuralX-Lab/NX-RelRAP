@@ -1,0 +1,2 @@
+rel-trial/study-outcome | n_val=960 n_test=825 active_branches=24 drop_residual=False
+{'task': 'rel-trial/study-outcome', 'decision': 'TRAIN_VAL_REFIT_CHOSEN', 'wilcoxon_pvalue': 0.0019503235816955566, 'early_stopping_baseline': 74.75088687903333, 'train_val_refit_all': 75.32054774617704, 'wilcoxon_refit_gate': 75.32054774617704}

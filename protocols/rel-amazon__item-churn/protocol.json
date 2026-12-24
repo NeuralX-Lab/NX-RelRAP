@@ -1,0 +1,27 @@
+{
+  "task": "rel-amazon/item-churn",
+  "official_argv": [
+    "examples/relational/relbench/main.py",
+    "--dataset",
+    "<CE_DATA>/rel-amazon",
+    "--task",
+    "item-churn",
+    "--context_size",
+    "20000",
+    "--context_mode",
+    "last",
+    "--num_neighbors",
+    "32",
+    "32",
+    "--num_estimators",
+    "8",
+    "--num_lags",
+    "20",
+    "--seed",
+    "0",
+    "--text_dim",
+    "0",
+    "--batch_size",
+    "2048"
+  ]
+}

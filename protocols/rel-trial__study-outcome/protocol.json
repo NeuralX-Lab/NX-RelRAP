@@ -1,0 +1,27 @@
+{
+  "task": "rel-trial/study-outcome",
+  "official_argv": [
+    "examples/relational/relbench/main.py",
+    "--dataset",
+    "<CE_DATA>/rel-trial",
+    "--task",
+    "study-outcome",
+    "--context_size",
+    "20000",
+    "--context_mode",
+    "last",
+    "--num_neighbors",
+    "8",
+    "8",
+    "--num_estimators",
+    "8",
+    "--num_lags",
+    "20",
+    "--seed",
+    "0",
+    "--text_dim",
+    "32",
+    "--batch_size",
+    "512"
+  ]
+}

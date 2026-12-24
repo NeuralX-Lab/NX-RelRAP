@@ -1,0 +1,2 @@
+rel-stack/user-badge | n_val=247398 n_test=255360 active_branches=24 drop_residual=False
+{'task': 'rel-stack/user-badge', 'decision': 'TRAIN_VAL_REFIT_CHOSEN', 'wilcoxon_pvalue': 2.980232238769531e-07, 'early_stopping_baseline': 88.18366619973328, 'train_val_refit_all': 88.6277882772472, 'wilcoxon_refit_gate': 88.6277882772472}
