@@ -1558,308 +1558,33 @@ def build_features_unified(task, root, out, half_life_days, cpu_threads, *,
     return paths, audit, timings, meta_out
 
 
-def count_lgbm_nodes(model):
-    dump_d = model.booster_.dump_model()
-    trees = dump_d.get("tree_info", [])
-    leaves = 0
-    splits = 0
-    for t in trees:
-        stack = [t["tree_structure"]]
-        while stack:
-            node = stack.pop()
-            if "split_index" not in node:
-                leaves += 1
-            else:
-                splits += 1
-                stack.append(node["left_child"])
-                stack.append(node["right_child"])
-    return len(trees), leaves, splits
-
-
-def count_catboost_nodes(model, depth):
-    n_trees = int(model.tree_count_)
-    return n_trees, n_trees * (1 << depth), n_trees * depth
-
-
-def train_and_evaluate(task, data_root, paths, output, seeds, cpu_threads, col_indices=None, tag="full",
-                       *, labels_by_split=None, head_options=None):
-    import numpy as np
-    import pandas as pd
-    from scipy.stats import rankdata
-    from sklearn.metrics import average_precision_score, roc_auc_score
-    from catboost import CatBoostClassifier
-    from lightgbm import LGBMClassifier, early_stopping, log_evaluation
-
-    spec = TASK_SPECS[task]
-    ds, name = task.split("/")
-    raw_x = [np.load(p, mmap_mode="r", allow_pickle=False) for p in paths]
-    if col_indices is not None:
-        x = [np.ascontiguousarray(arr[:, col_indices]) for arr in raw_x]
-    else:
-        x = raw_x
-
-    if labels_by_split is None:
-        labels_by_split = {}
-    if head_options is None:
-        head_options = UNIFIED_HEADS
-
-    def labels(split):
-        if split not in labels_by_split:
-            frame = pd.read_parquet(data_root / ds / "tasks" / name / f"{split}.parquet", columns=[spec["target"]])
-            labels_by_split[split] = frame[spec["target"]].to_numpy(np.int64)
-        return labels_by_split[split]
-
-    yt, yv = labels("train"), labels("val")
-    weights = (len(yt) / (2.0 * np.bincount(yt, minlength=2)))[yt]
-    fits = {}
-
-    for seed in seeds:
-        for head in HEADS:
-            name_key = f"{tag}_{head}_{seed}" if tag != "full" else f"{head}_{seed}"
-            hp = head_options[head]
-            t0 = perf_counter()
-            if head == "CatBoost":
-                m = CatBoostClassifier(
-                    **hp, random_seed=seed, **catboost_gpu_options(), thread_count=cpu_threads,
-                    loss_function="Logloss", eval_metric="AUC", verbose=False, allow_writing_files=False,
-                )
-                m.fit(x[0], yt, sample_weight=weights, eval_set=(x[1], yv), early_stopping_rounds=40, use_best_model=True, verbose=False)
-                n_trees, n_leaves, n_splits = count_catboost_nodes(m, hp["depth"])
-                best = n_trees
-                model_bytes = 0
-                if tag == "full" and seed == seeds[0]:
-                    tmp_m = output / f"_tmp_cb_{seed}.cbm"
-                    m.save_model(str(tmp_m))
-                    model_bytes = tmp_m.stat().st_size
-                    tmp_m.unlink(missing_ok=True)
-            else:
-                m = LGBMClassifier(
-                    **hp, **lightgbm_gpu_options(), random_state=seed, n_jobs=cpu_threads, verbosity=-1, objective="binary", metric="auc",
-                )
-                m.fit(
-                    x[0], yt, sample_weight=weights, eval_set=[(x[1], yv)], eval_metric="auc",
-                    callbacks=[early_stopping(40, first_metric_only=True, verbose=False), log_evaluation(0)],
-                )
-                n_trees, n_leaves, n_splits = count_lgbm_nodes(m)
-                best = int(m.best_iteration_)
-                model_bytes = 0
-                if tag == "full" and seed == seeds[0]:
-                    tmp_m = output / f"_tmp_lg_{seed}.txt"
-                    m.booster_.save_model(str(tmp_m))
-                    model_bytes = tmp_m.stat().st_size
-                    tmp_m.unlink(missing_ok=True)
-
-            fit_seconds = perf_counter() - t0
-            t0 = perf_counter()
-            vp = m.predict_proba(x[1])[:, 1].astype(np.float32)
-            val_done=perf_counter()
-            pred = m.predict_proba(x[2])[:, 1].astype(np.float32)
-            test_done = perf_counter()
-            pred_seconds = test_done - t0
-            if not np.isfinite(pred).all() or not np.isfinite(vp).all():
-                raise ValueError(f"Nonfinite predictions from {task}/{name_key}")
-            np.save(output / f"{name_key}.npy", pred, allow_pickle=False)
-            np.save(output / f"val_{name_key}.npy", vp, allow_pickle=False)
-            fits[name_key] = {
-                "fit_seconds": fit_seconds,
-                "predict_seconds": pred_seconds,
-                "val_predict_seconds": val_done-t0,
-                "test_predict_seconds": test_done-val_done,
-                "iterations": best,
-                "trees": n_trees,
-                "leaves": n_leaves,
-                "splits": n_splits,
-                "supervised_params": n_leaves + 2 * n_splits,
-                "serialized_bytes_seed0": model_bytes,
-            }
-            del m
-        if tag == "full":
-            dump(output / "fit_receipt.json", fits)
-
-    ye = labels("test")
-    rows = []
-    for split, y, prefix in [("val", yv, "val_"), ("test", ye, "")]:
-        for seed in seeds:
-            key_pref = f"{tag}_" if tag != "full" else ""
-            preds = [np.load(output / f"{prefix}{key_pref}{h}_{seed}.npy") for h in HEADS]
-            joint = np.mean([rankdata(p, method="average") / len(y) for p in preds], axis=0)
-            for h, p in zip((*HEADS, "CatBoost+LightGBM"), (*preds, joint)):
-                rows.append({
-                    "task": task,
-                    "ablation": tag,
-                    "seed": seed,
-                    "split": split,
-                    "head": h,
-                    "auroc": float(roc_auc_score(y, p)),
-                    "ap": float(average_precision_score(y, p)),
-                })
-    return rows, fits
-
-
-def write_paper_tables(run_dir, summary, hw_info, task_records):
-    lines = ["# RelBench v1 Unified + J30 GPU Run Summary\n"]
-    lines.append("## 1. Server & Hardware Configuration\n")
-    lines.append(f"- **OS**: {hw_info.get('os')}")
-    lines.append(f"- **CPU**: {hw_info.get('cpu_model') or hw_info.get('processor')} ({hw_info.get('cpu_physical_cores')} physical / {hw_info.get('cpu_logical_cores')} logical cores; {hw_info.get('cpu_threads_per_head')} threads/head)")
-    lines.append(f"- **RAM**: {hw_info.get('ram_total_gib')} GiB")
-    lines.append(f"- **GPU**: {hw_info.get('gpu_models')} (CUDA {hw_info.get('cuda_version')}, driver {hw_info.get('nvidia_driver')})")
-    lines.append(f"- **Software**: Python {hw_info.get('python').split()[0]}, NumPy {hw_info['packages'].get('numpy')}, SciPy {hw_info['packages'].get('scipy')}, DuckDB {hw_info['packages'].get('duckdb')}, CatBoost {hw_info['packages'].get('catboost')}, LightGBM {hw_info['packages'].get('lightgbm')}\n")
-
-    lines.append("## 2. Closed-Form 4-Window Lookback Schedule (Derived from Official Horizon & Causal L_50)\n")
-    lines.append(f"`{LOOKBACK_WINDOW_FORMULA}`\n")
-    lines.append("| Database | Horizon Delta (d) | Causal L_50 (d) | Formula Windows W (d) |")
-    lines.append("|---|---:|---:|---|")
-    seen_db = set()
-    for rec in task_records:
-        wm = rec["meta"]["window_meta"]
-        if wm["database"] in seen_db:
-            continue
-        seen_db.add(wm["database"])
-        lines.append(f"| {wm['database']} | {wm['horizon_days']:g} | {wm['window_span_days']:.2f} | {', '.join(f'{w:g}' for w in wm['windows_days'])} |")
-
-    lines.append("\n## 3. Official Accuracy, Runtime, Memory, and Model Parameter Count (CatBoost + LightGBM)\n")
-    lines.append("| Task | Dims (S/C/N/T/J=Tot) | Test AUROC (%) | Test AP (%) | Feat (s) | 1-Seed Fit (s) | 1-Seed E2E (s) | All-Seed E2E (s) | GBDT Params (mean/seed) | Process lifetime RSS through features (GiB) | Structure PyTorch peak (MiB) |")
-    lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-    tot_feat = tot_fit1 = tot_e2e1 = tot_e2e_all = 0.0
-    for rec in task_records:
-        t = rec["task"]
-        bw = rec["meta"]["block_widths"]
-        dim_s = f"{bw['structure']}/{bw['category']}/{bw['numeric']}/{bw['temporal']}/{bw['joint']}={rec['meta']['total_width']}"
-        st = summary["CatBoost+LightGBM"]["by_task"][t]
-        auroc_s = f"{st['mean']*100:.2f} ± {(st['seed_sd'] or 0)*100:.2f}"
-        ap_s = f"{st['ap_mean']*100:.2f}"
-        tm = rec["timing"]
-        f_s = tm["all_features_and_checks_seconds"]
-        fit1 = rec["fit_summary"]["one_seed_fit_seconds"]
-        pred1 = rec["fit_summary"]["one_seed_pred_seconds"]
-        e2e1 = f_s + fit1 + pred1
-        e2e_all = f_s + rec["fit_summary"]["all_seeds_fit_and_pred_seconds"]
-        tot_feat += f_s; tot_fit1 += fit1; tot_e2e1 += e2e1; tot_e2e_all += e2e_all
-        gp = rec["param_stats"]["mean_total_gbdt_params_per_seed"]
-        lines.append(f"| {t} | {dim_s} | {auroc_s} | {ap_s} | {f_s:.1f} | {fit1:.2f} | {e2e1:.1f} | {e2e_all:.1f} | {gp:,.0f} | {rec['meta']['peak_rss_gib']} | {rec['meta']['peak_gpu_mib']} |")
-    macro = summary["CatBoost+LightGBM"]["macro_test_auroc"] * 100
-    lines.append(f"| **Total / Macro Mean** | — | **{macro:.2f}%** | — | **{tot_feat/3600:.2f} h** | **{tot_fit1/60:.1f} min** | **{tot_e2e1/3600:.2f} h** | **{tot_e2e_all/3600:.2f} h** | — | — | — |")
-
-    (run_dir / "paper_tables.md").write_text("\n".join(lines) + "\n", encoding="utf8")
-
-
-def retain_feature_cache(scratch, task_out, paths, labels_by_split):
-    """Publish the existing memmaps on the same filesystem after the timed run."""
-    import numpy as np
-
+def retain_feature_cache(scratch, task_out, paths):
+    """Publish the feature memmaps on the same filesystem without saving test labels."""
     staging = scratch / "feature_cache"
     staging.mkdir()
     for split, path in zip(SPLITS, paths, strict=True):
-        np.save(staging / f"labels_{split}.npy", labels_by_split[split], allow_pickle=False)
         path.replace(staging / f"joined_{split}.npy")
     staging.replace(task_out / "feature_cache")
 
 
-def test_auroc_by_seed(rows, seeds):
-    scores = {r["seed"]: r["auroc"] for r in rows
-              if r["head"] == "CatBoost+LightGBM" and r["split"] == "test"}
-    if not set(seeds) <= scores.keys():
-        raise ValueError(f"Missing full set of test scores for seeds {seeds}")
-    return {seed: scores[seed] for seed in seeds}
-
-
-def run_cached_ablation(source, output_root, tasks, seeds, cpu_threads):
-    import numpy as np
-
-    source = source.resolve()
-    ready = source / "feature_cache_ready.json"
-    if not ready.is_file():
-        raise FileNotFoundError(f"No completed feature cache in {source}. Use a main run from this script version.")
-    cached_tasks = json.loads(ready.read_text(encoding="utf8"))["tasks"]
-    original = json.loads((source / "provenance.json").read_text(encoding="utf8"))
-    if original.get("field_protocol") != "cn-reviewed-joint30" or original.get("joint_snapshot",{}).get("width")!=J30_WIDTH:
-        raise ValueError("Expected fresh C/N and J30 feature cache")
-    compute = original.get("compute")
-    if not compute or any(compute[key] != GPU_CONFIG[key] for key in (
-        "torch_gpu_index", "cuda_device_name", "catboost", "lightgbm_options",
-    )) or compute["lightgbm"]["version"] != GPU_CONFIG["lightgbm"]["version"]:
-        raise ValueError("Use a completed GPU run with the same device and model package settings for paired ablation.")
-    blocks = BLOCKS
-    ablation_labels = ABLATION_BLOCKS[:len(blocks)]
-    tasks = tasks or cached_tasks
-    seeds = seeds or original["seeds"]
-    cpu_threads = cpu_threads or original["hardware"]["cpu_threads_per_head"]
-    if not set(tasks) <= set(cached_tasks):
-        raise ValueError(f"Tasks missing from the source run: {sorted(set(tasks) - set(cached_tasks))}")
-    if not set(seeds) <= set(original["seeds"]):
-        raise ValueError("Ablation seeds must be among the source-run seeds so the full-model comparison uses the same seeds")
-
-    run = (output_root or source / "ablations").resolve() / f"ablation-{time_ns()}"
-    run.mkdir(parents=True)
-    dump(run / "provenance.json", {"source_run": str(source), "tasks": tasks, "seeds": seeds,
-                                   "cpu_threads_per_head": cpu_threads, "unified_heads": original["unified_heads"]})
-    summary = {}
-    for task in tasks:
-        slug = task.replace("/", "__")
-        task_source = source / slug
-        feature_dir = task_source / "feature_cache"
-        task_out = run / slug
-        task_out.mkdir()
-        meta = json.loads((task_source / "features.json").read_text(encoding="utf8"))["meta"]
-        full = json.loads((task_source / "scores.json").read_text(encoding="utf8"))
-        paths = [feature_dir / f"joined_{s}.npy" for s in SPLITS]
-        label_paths = [feature_dir / f"labels_{s}.npy" for s in SPLITS]
-        for path in (*paths, *label_paths):
-            if not path.is_file():
-                raise FileNotFoundError(f"Missing cached array: {path}")
-        labels_by_split = {s: np.load(p, allow_pickle=False) for s, p in zip(SPLITS, label_paths, strict=True)}
-        paired = {ablation_labels[-1]: test_auroc_by_seed(full, seeds)}
-        for label, last_block in zip(ablation_labels[:-1], blocks[:-1], strict=True):
-            end = meta["block_slices"][last_block][1]
-            rows, _ = train_and_evaluate(
-                task, None, paths, task_out, seeds, cpu_threads, col_indices=slice(0, end),
-                tag=label.replace("+", "_"), labels_by_split=labels_by_split, head_options=original["unified_heads"],
-            )
-            paired[label] = test_auroc_by_seed(rows, seeds)
-            dump(task_out / f"{label.replace('+', '_')}_scores.json", rows)
-        summary[task] = {}
-        for label in ablation_labels:
-            values = list(paired[label].values())
-            summary[task][label] = {"mean": mean(values), "seed_sd": stdev(values) if len(values) > 1 else None,
-                                    "by_seed": paired[label]}
-        dump(run / "ablation_summary.json", summary)
-        print(f"[{task}] Test AUROC | " + " | ".join(f"{k}={summary[task][k]['mean']*100:.2f}%" for k in ablation_labels), flush=True)
-
-    lines = ["# Cached Block Ablation (Test AUROC %, CatBoost + LightGBM)", "",
-             "| Task | " + " | ".join(ablation_labels) + " |", "|---|" + "---:|" * len(ablation_labels)]
-    for task, groups in summary.items():
-        cells = []
-        for group in groups.values():
-            sd = group["seed_sd"]
-            cells.append(f"{group['mean']*100:.2f}" + (f" ± {sd*100:.2f}" if sd is not None else ""))
-        lines.append(f"| {task} | " + " | ".join(cells) + " |")
-    macro = [mean(groups[label]["mean"] for groups in summary.values()) * 100 for label in ablation_labels]
-    lines.append("| **Macro Mean** | " + " | ".join(f"**{value:.2f}**" for value in macro) + " |")
-    (run / "ablation_tables.md").write_text("\n".join(lines) + "\n", encoding="utf8")
-    print(f"Ablation artifacts: {run}", flush=True)
-
-
 def main():
     global MEMORY_TARGET, RESOURCE_STAGE, TUNE_ACTIVE, SVD_LOG_DIR
-    ap = argparse.ArgumentParser(description="Official RelBench v1 Unified + J30 with CUDA feature and GPU training paths")
-    ap.add_argument("--work-dir", type=Path, help="Output directory for a main run, or an optional ablation output directory.")
+    ap = argparse.ArgumentParser(description="Official RelBench v1 Unified + J30 Association Feature Builder (feature-only)")
+    ap.add_argument("--work-dir", type=Path, required=True, help="Output directory for STEP 1 association features.")
     ap.add_argument("--data-dir", type=Path, default=None, help="Optional pre-downloaded official RelBench v1 root directory.")
     ap.add_argument("--tasks", nargs="+", choices=tuple(TASK_SPECS))
-    ap.add_argument("--seeds", nargs="+", type=int, help="Main-run seeds (default: 42 through 51).")
-    ap.add_argument("--cpu-threads", type=int, help="CPU threads per head (main run default: 4).")
+    ap.add_argument("--seeds", nargs="+", type=int, help="Accepted for CLI compatibility (unused; feature-only mode).")
+    ap.add_argument("--cpu-threads", type=int, help="CPU threads (default: 8).")
     ap.add_argument("--half-life-days", type=float)
     ap.add_argument("--structure-device", choices=("auto", "cuda", "cpu"), help="Structure device (default: cuda). CUDA mode requires GPU execution for structural ASSOC.")
     ap.add_argument("--structure-gpu-batch-rows", type=int, help="Initial CUDA ASSOC batch cap, 1–4096 (default: 1024 for long-running tasks on cards with at least 24 GiB, otherwise original task defaults).")
     ap.add_argument("--gpu-index", type=int, default=0, help="CUDA device index (default: 0).")
     ap.add_argument("--lightgbm-device", choices=("auto", "gpu", "cuda", "cpu"),
-                    help="LightGBM backend. Default: OpenCL gpu on Windows, cuda on Linux; auto tries cuda/gpu (never CPU).")
+                    help="LightGBM backend used during validation width selection. Default: OpenCL gpu on Windows, cuda on Linux; auto tries cuda/gpu (never CPU).")
     ap.add_argument("--lightgbm-package-dir", type=Path, help="Directory containing an isolated LightGBM package.")
     ap.add_argument("--opencl-platform-id", type=int, default=0, help="OpenCL platform ID for LightGBM (default: 0).")
     ap.add_argument("--opencl-device-id", type=int, default=0, help="LightGBM device on that OpenCL platform (default: 0).")
-    mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--ablation-from", type=Path, help="Run block ablations from a completed main-run cache.")
-    mode.add_argument("--no-ablation", action="store_true", help="Stop after the main benchmark and keep its feature cache.")
-    ap.add_argument("--ablation-seeds", nargs="+", type=int, help="Seed subset for cached ablation (default: all source-run seeds).")
+    ap.add_argument("--no-ablation", action="store_true", help="Accepted for CLI compatibility (feature-only mode).")
     ap.add_argument("--memory-target", type=float, default=0.70,
                     help="Soft memory budget fraction for host RAM (0.60 to 0.80).")
     args = ap.parse_args()
@@ -1869,17 +1594,7 @@ def main():
     configure_j30_gpu(args, ap)
     print("J30 / J30 CSR + ARPACK FP64", "GPU_PRIORITY", GPU_PRIORITY,
           "CUDA cache target", GPU_TARGET, "host target", MEMORY_TARGET, flush=True)
-    if args.ablation_from:
-        if args.seeds or args.data_dir or args.half_life_days is not None or args.structure_device or args.structure_gpu_batch_rows is not None:
-            ap.error("--ablation-from reads the source-run data and settings. Use --ablation-seeds for a seed subset.")
-        run_cached_ablation(args.ablation_from, args.work_dir, args.tasks, args.ablation_seeds, args.cpu_threads)
-        return
-    if args.work_dir is None:
-        ap.error("--work-dir is required for the main run")
-    if args.ablation_seeds is not None:
-        ap.error("--ablation-seeds requires --ablation-from")
     args.tasks = args.tasks or list(TASK_SPECS)
-    args.seeds = args.seeds or DEFAULT_SEEDS
     args.cpu_threads = args.cpu_threads if args.cpu_threads is not None else 8
     args.half_life_days = args.half_life_days if args.half_life_days is not None else GLOBAL_HALF_LIFE_DAYS
     args.structure_device = args.structure_device or "cuda"
@@ -1904,7 +1619,7 @@ def main():
     if args.structure_device == "cuda" and not hw_info["gpu_available"]:
         ap.error("--structure-device cuda requires a visible CUDA GPU")
     provenance = {
-        "kind": "RelBench v1 Unified + J30 GPU",
+        "kind": "RelBench v1 Unified + J30 GPU (feature-only)",
         "compute": GPU_CONFIG,
         "joint_snapshot": {"width": J30_WIDTH, "dated_boundaries_in_horizons": [1, 2],
                            "static_band": True, "event_channels": True,
@@ -1925,21 +1640,17 @@ def main():
         "resource_samples": "per-task resources_1s.csv; device-wide GPU counters",
         "lookback_window_formula": LOOKBACK_WINDOW_FORMULA,
         "lookback_span_percentile": 50,
-        "unified_heads": UNIFIED_HEADS,
-        "seeds": args.seeds,
         "tasks": args.tasks,
         "field_protocol": "cn-reviewed-joint30",
-        "ablation_after_benchmark": not args.no_ablation,
         "hardware": hw_info,
     }
     dump(run / "provenance.json", provenance)
     dump(run / "hardware.json", hw_info)
-    print(f"=== RelBench v1 Unified + J30 GPU Run: {run} ===", flush=True)
+    print(f"=== RelBench v1 Unified + J30 Feature Run: {run} ===", flush=True)
     print(f"CPU: {hw_info.get('cpu_model') or hw_info.get('processor')} | RAM: {hw_info.get('ram_total_gib')} GiB | GPU: {hw_info.get('gpu_models')}", flush=True)
 
     done = set()
-    all_rows = []
-    task_records = []
+    param_stats_all = []
     for task in args.tasks:
         TUNE_ACTIVE = task in LARGE_TASKS
         SVD_LOG_DIR = run / task.replace("/", "__") / "diagnostics"
@@ -1949,7 +1660,7 @@ def main():
         prepare_dataset(task, data, use_local_dir, done)
         dl_sec = perf_counter() - t0
 
-        print(f"\n[{task}] Building features...", flush=True)
+        print(f"\n[{task}] Building 5-view association features...", flush=True)
         RESOURCE_STAGE = "features"
         with sample_resources(task_out / "resources_1s.csv"), TemporaryDirectory(prefix="feature-work-", dir=task_out) as tmp:
             scratch = Path(tmp)
@@ -1978,21 +1689,6 @@ def main():
             feat_receipt = {"task": task, "meta": meta_out, "blocks": audit, "timing": timing}
             dump(task_out / "features.json", feat_receipt)
 
-            print(f"[{task}] Fitting unified CatBoost + LightGBM ({len(args.seeds)} seeds)...", flush=True)
-            RESOURCE_STAGE = "training"
-            labels_by_split = {}
-            rows, fits = train_and_evaluate(task, data, xs, task_out, args.seeds, args.cpu_threads,
-                                            tag="full", labels_by_split=labels_by_split)
-            all_rows.extend(rows)
-            dump(task_out / "scores.json", rows)
-
-            cb_fits = [fits[f"CatBoost_{sd}"] for sd in args.seeds]
-            lg_fits = [fits[f"LightGBM_{sd}"] for sd in args.seeds]
-            fit_summary = {
-                "one_seed_fit_seconds": mean(c["fit_seconds"] + l["fit_seconds"] for c, l in zip(cb_fits, lg_fits)),
-                "one_seed_pred_seconds": mean(c["predict_seconds"] + l["predict_seconds"] for c, l in zip(cb_fits, lg_fits)),
-                "all_seeds_fit_and_pred_seconds": sum(c["fit_seconds"] + c["predict_seconds"] + l["fit_seconds"] + l["predict_seconds"] for c, l in zip(cb_fits, lg_fits)),
-            }
             param_stats = {
                 "task": task,
                 "unsupervised_basis": {
@@ -2004,73 +1700,21 @@ def main():
                     "joint_basis_floats": j_vocab * bw["joint"],
                     "feature_memmap_mib": meta_out["feature_memmap_mib"],
                 },
-                "supervised_gbdt_mean_per_seed": {
-                    "catboost_trees": round(mean(c["trees"] for c in cb_fits), 1),
-                    "catboost_leaves": round(mean(c["leaves"] for c in cb_fits), 1),
-                    "catboost_splits": round(mean(c["splits"] for c in cb_fits), 1),
-                    "catboost_params": round(mean(c["supervised_params"] for c in cb_fits), 1),
-                    "lightgbm_trees": round(mean(l["trees"] for l in lg_fits), 1),
-                    "lightgbm_leaves": round(mean(l["leaves"] for l in lg_fits), 1),
-                    "lightgbm_splits": round(mean(l["splits"] for l in lg_fits), 1),
-                    "lightgbm_params": round(mean(l["supervised_params"] for l in lg_fits), 1),
-                    "serialized_model_mib_seed0": round((cb_fits[0]["serialized_bytes_seed0"] + lg_fits[0]["serialized_bytes_seed0"]) / (1024 ** 2), 3),
-                },
-                "mean_total_gbdt_params_per_seed": round(mean(c["supervised_params"] + l["supervised_params"] for c, l in zip(cb_fits, lg_fits)), 1),
             }
             dump(task_out / "param_stats.json", param_stats)
+            param_stats_all.append(param_stats)
 
             RESOURCE_STAGE = "cache_write"
-            retain_feature_cache(scratch, task_out, xs, labels_by_split)
-            del labels_by_split
+            retain_feature_cache(scratch, task_out, xs)
+            print(
+                f"[{task}] FEATURES READY | dims={bw} total={meta_out['total_width']} | "
+                f"Feat={timing['all_features_and_checks_seconds']:.1f}s",
+                flush=True,
+            )
 
-            test_cb_lg = mean(r["auroc"] for r in rows if r["head"] == "CatBoost+LightGBM" and r["split"] == "test")
-            val_cb_lg = mean(r["auroc"] for r in rows if r["head"] == "CatBoost+LightGBM" and r["split"] == "val")
-            print(f"[{task}] DONE | Val={val_cb_lg*100:.2f}% | Test={test_cb_lg*100:.2f}% | Feat={timing['all_features_and_checks_seconds']:.1f}s | 1-seed fit={fit_summary['one_seed_fit_seconds']:.2f}s | GBDT params={param_stats['mean_total_gbdt_params_per_seed']:,.0f}", flush=True)
-
-            task_records.append({
-                "task": task,
-                "meta": meta_out,
-                "timing": timing,
-                "fit_summary": fit_summary,
-                "param_stats": param_stats,
-            })
-
-    if all_rows:
-        with (run / "scores.csv").open("w", newline="", encoding="utf8") as f:
-            writer = csv.DictWriter(f, fieldnames=list(all_rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(all_rows)
-
-        summary = {}
-        for h in (*HEADS, "CatBoost+LightGBM"):
-            by_task = {}
-            for task in args.tasks:
-                t_aucs = [r["auroc"] for r in all_rows if r["task"] == task and r["head"] == h and r["split"] == "test"]
-                v_aucs = [r["auroc"] for r in all_rows if r["task"] == task and r["head"] == h and r["split"] == "val"]
-                t_aps = [r["ap"] for r in all_rows if r["task"] == task and r["head"] == h and r["split"] == "test"]
-                by_task[task] = {
-                    "mean": mean(t_aucs),
-                    "seed_sd": stdev(t_aucs) if len(t_aucs) > 1 else None,
-                    "val_mean": mean(v_aucs),
-                    "ap_mean": mean(t_aps),
-                }
-            summary[h] = {
-                "by_task": by_task,
-                "macro_test_auroc": mean(x["mean"] for x in by_task.values()),
-                "macro_val_auroc": mean(x["val_mean"] for x in by_task.values()),
-                "macro_test_ap": mean(x["ap_mean"] for x in by_task.values()),
-            }
-        dump(run / "summary.json", summary)
-        dump(run / "param_stats_all.json", [r["param_stats"] for r in task_records])
-        write_paper_tables(run, summary, hw_info, task_records)
-        dump(run / "feature_cache_ready.json", {"tasks": args.tasks})
-
-    print(f"\n=== Completed timed main benchmark: {run} ===", flush=True)
-    print(f"Summary JSON : {run / 'summary.json'}", flush=True)
-    print(f"Paper Tables : {run / 'paper_tables.md'}", flush=True)
-    if not args.no_ablation:
-        print("\n=== Starting cached ablation ===", flush=True)
-        run_cached_ablation(run, None, None, None, None)
+    dump(run / "param_stats_all.json", param_stats_all)
+    dump(run / "feature_cache_ready.json", {"tasks": args.tasks})
+    print(f"\n=== Completed STEP 1 association features: {run} ===", flush=True)
 
 
 PUBLIC_FILES = {'rel-amazon/db/customer.parquet': {'size': 27098530,

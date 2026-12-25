@@ -1,7 +1,6 @@
 import os,sys,json,hashlib
 from pathlib import Path
 import numpy as np,pandas as pd
-from sklearn.metrics import roc_auc_score
 root=Path('work/ce')
 data=Path(os.environ['CE_DATA'])
 kumo=Path(os.environ['KUMO_CACHE'])
@@ -12,16 +11,12 @@ splits=('train','val','test')
 def spec(t):return schema[t.replace('/','/tasks/')]
 def tables(t,parts=splits):
  m=spec(t)
- return {s:pd.read_parquet(data/t.replace('/','/tasks/')/(s+'.parquet'),columns=[m[k] for k in ('entity_col','time_col','target_col')]) for s in parts}
-def reference(t):
- d=kumo/t.replace('/','__')
- r=read(d/'report.json');protocol=read(d/'protocol.json')
- expected=read(Path('work/official.json'))[t]
- assert r['task']==protocol['task']==t and r['full_test'] and r['rows']==expected['rows']
- assert abs(r['auroc']-expected['auroc'])<1e-8
- assert hashlib.sha256((d/'predictions.csv').read_bytes().replace(b'\r\n',b'\n')).hexdigest()==expected['csv_sha256'],(t,'different Kumo archive')
- assert protocol['official_files_sha256']['main.py']=='44a2823144dbe32cd5d5b63badb2ba6f5092fd5294c2595096648e3b72c51a81'
- return r['auroc']
+ return {
+  s:pd.read_parquet(
+   data/t.replace('/','/tasks/')/(s+'.parquet'),
+   columns=[m['entity_col'],m['time_col']]+([] if s=='test' else [m['target_col']]),
+  ) for s in parts
+ }
 def ns_series(values):
     return pd.DatetimeIndex(pd.to_datetime(values,utc=True)).as_unit('ns').asi8
 
@@ -63,7 +58,6 @@ def j30(t,frames):
  for s,f in frames.items():
   q=meta['structure_receipt']['splits'][s]
   assert len(f)==q['rows'] and query_hash(f,m['entity_col'],m['time_col'])==q['query_sha256'],(t,s,'query order')
-  assert np.array_equal(np.load(path/f'labels_{s}.npy'),f[m['target_col']].to_numpy()),(t,s,'label mismatch')
   x=np.load(path/f'joined_{s}.npy',mmap_mode='r')
   assert x.shape==(len(f),meta['total_width']) and x.dtype==np.float32
   start=0
@@ -87,5 +81,8 @@ def save(t,mode,f,p):
  tmp=dest.with_suffix('.tmp.npz')
  keys_hash=pd.util.hash_pandas_object(f[[m['entity_col'],m['time_col']]],index=False).values
  assert len(p)==len(f) and np.isfinite(p).all()
- np.savez_compressed(tmp,keys=keys_hash,p=p,y=f[m['target_col']].to_numpy())
+ payload=dict(keys=keys_hash,p=p)
+ if m['target_col'] in f.columns:
+  payload['y']=f[m['target_col']].to_numpy()
+ np.savez_compressed(tmp,**payload)
  tmp.replace(dest)

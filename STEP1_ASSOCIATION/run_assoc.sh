@@ -9,7 +9,7 @@ mkdir -p "$OUT"
 echo "Results: $OUT"
 echo "Log: $OUT/driver.log"
 set +e
-"$PY" -u compare_j30.py --data-dir "$DATA" --out "$OUT" --gpu "${RF_GPU:-0}" --models relassoc   --seeds 42 43 44 45 46 --relassoc-cpu-threads 8 --relassoc-memory-target 0.70   --relassoc-lightgbm-device "${RELASSOC_LGBM_DEVICE:-cuda}" 2>&1 | tee "$OUT/driver.log"
+"$PY" -u compare_j30.py --data-dir "$DATA" --out "$OUT" --gpu "${RF_GPU:-0}" --models relassoc --relassoc-cpu-threads 8 --relassoc-memory-target 0.70 --relassoc-lightgbm-device "${RELASSOC_LGBM_DEVICE:-cuda}" 2>&1 | tee "$OUT/driver.log"
 rc=${PIPESTATUS[0]}
 set -e
 echo "$rc" > "$OUT/exitcode"
