@@ -1,2 +1,0 @@
-rel-avito/user-clicks | n_val=21183 n_test=47996 active_branches=12 drop_residual=True
-{'task': 'rel-avito/user-clicks', 'decision': 'EARLY_STOPPING_CHOSEN', 'wilcoxon_pvalue': 0.01708984375, 'early_stopping_baseline': 68.051012541236, 'train_val_refit_all': 66.39602464323134, 'wilcoxon_refit_gate': 68.051012541236}

@@ -1,2 +1,0 @@
-rel-hm/user-churn | n_val=76556 n_test=74575 active_branches=24 drop_residual=False
-{'task': 'rel-hm/user-churn', 'decision': 'TRAIN_VAL_REFIT_CHOSEN', 'wilcoxon_pvalue': 1.8298625946044922e-05, 'early_stopping_baseline': 70.09783242228839, 'train_val_refit_all': 70.63763239186713, 'wilcoxon_refit_gate': 70.63763239186713}

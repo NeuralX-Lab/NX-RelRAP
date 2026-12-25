@@ -1,2 +1,0 @@
-rel-event/user-ignore | n_val=2013 n_test=1958 active_branches=24 drop_residual=False
-{'task': 'rel-event/user-ignore', 'decision': 'EARLY_STOPPING_CHOSEN', 'wilcoxon_pvalue': 0.5723321437835693, 'early_stopping_baseline': 90.37269869779973, 'train_val_refit_all': 86.79562018583124, 'wilcoxon_refit_gate': 90.37269869779973}
