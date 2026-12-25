@@ -26,6 +26,12 @@ In our local evaluation, **RelRAP (Neural-X Lab)** achieved a mean test AUROC of
 
 ## Reproduction
 
+### Pretrained Models
+
+RelRAP uses [NVIDIA Kumo-Relational](https://huggingface.co/nvidia/Kumo-Relational) (v1.0.1) as its pretrained relational foundation model and [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) for text encoding where applicable.
+
+### Reproduction Instructions
+
 Run the commands below from the repository root on Linux with Python 3.11. Both options use the same [RelBench v1 dataset](https://huggingface.co/datasets/stanford-star/relbench-v1) revision. If you already have the data, point `CE_DATA` to its root directory and skip the corresponding download.
 
 ```bash
