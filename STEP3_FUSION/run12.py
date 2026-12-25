@@ -25,7 +25,6 @@ def main():
             def labels(split):
                 return cache_io.tables(t,[split])[split][cache_io.spec(t)['target_col']].to_numpy(int)
             fusion.predict(mapping[t],t,labels('val'),seeds_for(t),d)
-            fusion.score(t,d,labels('test'))
         else:
             for attempt in range(3):
                 rc=subprocess.call([sys.executable,'-X','faulthandler','-u','worker.py',t]+(['--check'] if args.check else []))
@@ -33,8 +32,9 @@ def main():
                 if rc!=-11 or attempt==2:raise SystemExit(f'{t} failed (rc={rc})')
                 print('SIGSEGV, retrying from saved files',flush=True)
             if args.check:continue
-        rows.append(json.loads((d/'score.json').read_text()))
+        meta=json.loads((d/'weights.json').read_text())
+        rows.append(dict(task=t,cv5=float(meta['cv5'])))
         df=pd.DataFrame(rows).set_index('task')
-        df.to_csv(out/'scores.csv')
-        print('Completed',len(df),'of',len(args.tasks),'mean',df.mean().to_dict(),flush=True)
+        df.to_csv(out/'val_cv5.csv')
+        print('Completed',len(df),'of',len(args.tasks),'mean val cv5',df['cv5'].mean(),flush=True)
 if __name__=='__main__':main()

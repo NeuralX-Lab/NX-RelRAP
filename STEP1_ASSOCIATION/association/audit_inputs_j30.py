@@ -16,7 +16,8 @@ def audit(task,root,manifest):
     for s in model.SPLITS:
         path=root/ds/'tasks'/name/(s+'.parquet')
         cols=pq.read_schema(path).names
-        if not {spec[k] for k in ('entity_col','time_col','target_col')}<=set(cols):raise ValueError(str(path))
+        req={spec['entity_col'],spec['time_col']}|(set() if s=='test' else {spec['target_col']})
+        if not req<=set(cols):raise ValueError(str(path))
         date=pd.read_parquet(path,columns=[spec['time_col']]).iloc[:,0]
         if date.isna().any() or len(date)==0:raise ValueError('Bad time column')
         dates.append((date.min(),date.max()))

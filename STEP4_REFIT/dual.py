@@ -88,33 +88,23 @@ def schedule(tasks,uuids,check):
                     if rc:raise RuntimeError(f"worker rc={rc}")
                     if not check:
                         d=OUT/"locked"/t.replace("/","__")
-                        row=json.loads((d/"score.json").read_text())
+                        row=json.loads((d/"val_summary.json").read_text())
                         if row["task"]!=t or not (d/"pred.npz").is_file():
-                            raise ValueError("score/prediction mismatch")
+                            raise ValueError("summary/prediction mismatch")
                         done[t]=row
-                        tmp=OUT/"scores.dual.tmp"
+                        tmp=OUT/"val_summary.dual.tmp"
                         with tmp.open("w",newline="") as out:
                             w=csv.DictWriter(out,fieldnames=list(row))
                             w.writeheader()
                             w.writerows(done[x] for x in tasks if x in done)
-                        tmp.replace(OUT/"scores.csv")
-                        for mode in ('train','train_val'):
-                            tmp=OUT/(mode+'.tmp')
-                            with tmp.open('w',newline='') as out:
-                                w=csv.writer(out)
-                                w.writerow(['task','old_S2','S2','gain_pp'])
-                                for task in tasks:
-                                    if task in done:
-                                        r=done[task]
-                                        w.writerow([task,r['old_S2'],r[mode],r[mode+'_gain']])
-                            tmp.replace(OUT/(mode+'.csv'))
+                        tmp.replace(OUT/"val_summary.csv")
                         print(f"GPU{gpu}",row,flush=True)
                     print(f"OK GPU{gpu} {t}",flush=True)
                 except Exception as e:
                     failures.append(t)
                     print(f"FAILED GPU{gpu} {t} {e} see refit_results/logs/",flush=True)
             if finished and done:
-                print(f"Completed {len(done)}/{len(tasks)} mean train {sum(x['train'] for x in done.values())/len(done):.6f} train+val {sum(x['train_val'] for x in done.values())/len(done):.6f}",flush=True)
+                print(f"Completed {len(done)}/{len(tasks)} mean val cv5 {sum(x['cv5'] for x in done.values())/len(done):.6f}",flush=True)
     print("FAILED",failures,"PENDING",pending,flush=True)
     return int(bool(failures or pending or STOP.is_set()))
 
@@ -124,7 +114,7 @@ def main():
     parser.add_argument("--check",action="store_true")
     args=parser.parse_args()
     cache=Path(os.environ["RF_CACHE"])
-    tasks=list(dict.fromkeys(args.tasks or [t for t in ORDER if (cache/'locked'/t.replace('/','__')/'score.json').is_file()]))
+    tasks=list(dict.fromkeys(args.tasks or [t for t in ORDER if (cache/'locked'/t.replace('/','__')/'weights.json').is_file()]))
     if not tasks:raise SystemExit(f"No completed tasks under {cache}/locked")
     print("CACHE",cache,"TASKS",tasks,flush=True)
     uuids=devices()

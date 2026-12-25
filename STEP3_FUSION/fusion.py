@@ -192,13 +192,3 @@ def predict(root,t,y,seeds,d):
     report=dict(task=t,seeds=seeds,fold_auc=scores,cv5=float(np.mean(scores)),folds=fits,final=m)
     (d/'weights.json').write_text(json.dumps(report,indent=2))
     return result,report
-
-def score(t,d,y):
-    with np.load(d/'pred.npz') as z:
-        row={key:100*h.roc_auc_score(y,z[key]) for key in ('Native','CE','F','S2')}
-    row.update(task=t,cv5=json.loads((d/'weights.json').read_text())['cv5'],delta_S2_pp=row['S2']-row['Native'])
-    tmp=d/'score.tmp.json'
-    tmp.write_text(json.dumps(row,indent=2))
-    tmp.replace(d/'score.json')
-    print(row,flush=True)
-    return row

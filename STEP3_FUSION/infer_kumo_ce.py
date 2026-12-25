@@ -133,7 +133,7 @@ def main():
         ],
     )
 
-    dfs = [task.get_table(split, mask_input_cols=False).df for split in ("train", "val", "test")]
+    dfs = [task.get_table(split, mask_input_cols=(split == "test")).df for split in ("train", "val", "test")]
     n, nv, nt = map(len, dfs)
     df = pd.concat(dfs, ignore_index=True)
     clock, entity, target = task.time_col, task.entity_col, task.target_col
@@ -254,6 +254,7 @@ def main():
         frame = df.iloc[:end].copy()
         if start_mask < end:
             frame.loc[start_mask:, target] = values[0]
+        frame[target] = frame[target].astype(np.int64)
         for j, k in enumerate(cols):
             frame[k] = X_ce[:end, j]
         return sdm.TableTensor.from_pandas(

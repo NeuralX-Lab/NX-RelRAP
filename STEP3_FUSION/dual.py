@@ -90,23 +90,24 @@ def schedule(tasks,uuids,check):
                     if rc:raise RuntimeError(f"worker rc={rc}")
                     if not check:
                         d=OUT/"locked"/t.replace("/","__")
-                        row=json.loads((d/"score.json").read_text())
-                        if row["task"]!=t or not (d/"pred.npz").is_file():
-                            raise ValueError("score/prediction mismatch")
+                        meta=json.loads((d/"weights.json").read_text())
+                        if meta["task"]!=t or not (d/"pred.npz").is_file():
+                            raise ValueError("weights/prediction mismatch")
+                        row=dict(task=t,cv5=float(meta["cv5"]))
                         done[t]=row
-                        tmp=OUT/"scores.dual.tmp"
+                        tmp=OUT/"val_cv5.dual.tmp"
                         with tmp.open("w",newline="") as out:
-                            w=csv.DictWriter(out,fieldnames=["task","Native","CE","F","S2","cv5","delta_S2_pp"])
+                            w=csv.DictWriter(out,fieldnames=["task","cv5"])
                             w.writeheader()
                             w.writerows(done[x] for x in tasks if x in done)
-                        tmp.replace(OUT/"scores.csv")
+                        tmp.replace(OUT/"val_cv5.csv")
                         print(f"GPU{gpu}",row,flush=True)
                     print(f"OK GPU{gpu} {t}",flush=True)
                 except Exception as e:
                     failures.append(t)
                     print(f"FAILED GPU{gpu} {t} {e} see results/logs/",flush=True)
             if finished and done:
-                print(f"Completed {len(done)}/{len(tasks)} mean S2 {sum(x['S2'] for x in done.values())/len(done):.6f}",flush=True)
+                print(f"Completed {len(done)}/{len(tasks)} mean val cv5 {sum(x['cv5'] for x in done.values())/len(done):.6f}",flush=True)
     print("FAILED",failures,"PENDING",pending,flush=True)
     return int(bool(failures or pending or STOP.is_set()))
 

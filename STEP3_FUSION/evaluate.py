@@ -11,11 +11,10 @@ def split_one(tm,mask,y):
     assert all(np.unique(y[ix]).size==2 for ix in (mask&fit,mask&~fit))
     assert np.all(~fit[stop]) and not np.intersect1d(train,stop).size
     return fit
-"""Locked evaluation. Only the scorer uses test targets for metrics."""
+"""Locked evaluation using train and validation labels only."""
 import json,hashlib
 from pathlib import Path
 import numpy as np,pandas as pd
-from sklearn.metrics import roc_auc_score
 from fusion_config import seeds_for,ALL_12_TASKS
 import cache_io as cio, hierarchical_fusion as h, fusion
 import ratios,stage2_models as s
@@ -93,5 +92,3 @@ def run(t):
     o.close()
     fusion.predict(Path('results'),t,v,seeds,d)
     print('PREDICTED',t,flush=True)
-def score_one(t):
-    fusion.score(t,root/t.replace('/','__'),cio.tables(t,['test'])['test'][cio.spec(t)['target_col']].to_numpy(int))

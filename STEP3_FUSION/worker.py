@@ -119,5 +119,4 @@ def main():
             print('Identical stage2 matrices and CE0. Eligible for branch reuse.',flush=True)
         else: print('No matching old matrices. Fitting branches.',flush=True)
     ev.run(t)
-    ev.score_one(t)
 if __name__=='__main__': main()

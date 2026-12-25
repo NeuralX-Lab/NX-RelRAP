@@ -28,9 +28,7 @@ import os
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
-from scipy.special import ndtr
 from scipy.stats import rankdata, wilcoxon
-from sklearn.metrics import roc_auc_score as auc
 
 from oof_fisher import h, agg_ce_seeds_rowwise, fit_and_predict_oof_fisher
 from tasks import ALL_12_TASKS, seeds_for
@@ -249,34 +247,12 @@ def run(task: str, check_only: bool) -> None:
         ),
     )
     (out_dir / "gate_decision.json").write_text(json.dumps(gate_summary, indent=2) + "\n", encoding="utf-8", newline="\n")
-
-    # Test labels are read ONLY here (after all predictions are saved) for evaluation reporting
-    test_cols = pq.read_schema(test_parquet).names
-    if target_col in test_cols:
-        y_test = pd.read_parquet(test_parquet, columns=[target_col])[target_col].to_numpy(int)
-
-        def score_probit(p: np.ndarray) -> float:
-            return float(100.0 * auc(y_test, np.clip(ndtr(p), 1e-7, 1.0 - 1e-7)))
-
-        score_row = dict(
-            task=task,
-            decision=decision,
-            wilcoxon_pvalue=wilcoxon_pvalue,
-            early_stopping_baseline=score_probit(pred_early),
-            train_val_refit_all=score_probit(pred_refit),
-            wilcoxon_refit_gate=score_probit(pred_selected),
-        )
-    else:
-        score_row = dict(
-            task=task,
-            decision=decision,
-            wilcoxon_pvalue=wilcoxon_pvalue,
-            early_stopping_baseline=float("nan"),
-            train_val_refit_all=float("nan"),
-            wilcoxon_refit_gate=float("nan"),
-        )
-    (out_dir / "score.json").write_text(json.dumps(score_row, indent=2) + "\n", encoding="utf-8", newline="\n")
-    print(score_row, flush=True)
+    print(
+        f"DONE {task} | decision={decision} | p={wilcoxon_pvalue:.6g} | "
+        f"active={len(deltas_arr)} | positive={int(np.sum(deltas_arr > 0))} | "
+        f"mean_val_delta_pp={float(np.mean(deltas_arr) * 100.0):+.4f}",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

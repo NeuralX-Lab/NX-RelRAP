@@ -1,5 +1,5 @@
-# STEP4_REFIT | Train-only and Train+Val candidates.
-"""Read-only four-seed caches. Fit both protocols before loading test labels."""
+# STEP4_REFIT | Train-only and Train+Val candidates (validation metrics only).
+"""Read-only four-seed caches. Strictly blind to test labels."""
 import argparse, gc, hashlib, json, os
 from pathlib import Path
 import numpy as np
@@ -97,7 +97,7 @@ def run(t,check):
     z=np.load(feat,allow_pickle=False)
     nt=int(z['n_test'])
     if (int(z['n_train']),int(z['n_val']))!=(n,nv):raise ValueError('Feature lengths')
-    paths=[feat,base/'train_0_oof.npz',raw/'train.parquet',raw/'val.parquet',ce/'spec.json',old/'score.json']
+    paths=[feat,base/'train_0_oof.npz',raw/'train.parquet',raw/'val.parquet',ce/'spec.json',old/'weights.json']
     spec_ce=json.loads((ce/'spec.json').read_text())
     if spec_ce.get('policy')!='corr50_free16_v1' or len(set(spec_ce['cols']))!=16:raise ValueError('Invalid CE16')
     logits=[]
@@ -181,20 +181,14 @@ def run(t,check):
     preds,report=fusion.predict(root,t,v,seeds,out)
     for key0 in ['Native','CE','F','w_F']:
         np.testing.assert_allclose(preds[key0][:nt],preds[key0][nt:],atol=1e-9)
-    test=pd.read_parquet(raw/'test.parquet',columns=[target])[target].to_numpy(int)
-    def auc(x):return float(100*roc_auc_score(test,x))
-    train=auc(preds['S2'][:nt])
-    both=auc(preds['S2'][nt:])
-    prev=float(json.loads((old/'score.json').read_text())['S2'])
-    row=dict(task=t,Native=auc(preds['Native'][:nt]),CE=auc(preds['CE'][:nt]),F=auc(preds['F'][:nt]),old_S2=prev,
-             train=train,train_val=both,train_gain=train-prev,train_val_gain=both-prev,delta=both-train,cv5=report['cv5'])
     branches=[]
     for path in sorted(src.glob('*.npz')):
         with np.load(path) as f:pr=f['test']
         branches.append(dict(model=path.stem,**json.loads(path.with_suffix('.rounds.json').read_text()),
-            val_auc=float(100*roc_auc_score(v,pr[:nv])),train_auc=auc(pr[nv:nv+nt]),train_val_auc=auc(pr[nv+nt:])))
+            val_auc=float(100*roc_auc_score(v,pr[:nv]))))
     pd.DataFrame(branches).to_csv(out/'branches.csv',index=False)
-    record(out/'score.json',row)
+    row=dict(task=t,cv5=float(report['cv5']),n_branches=len(branches))
+    record(out/'val_summary.json',row)
     print(row,flush=True)
 
 if __name__=='__main__':

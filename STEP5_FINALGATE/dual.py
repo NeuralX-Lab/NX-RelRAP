@@ -52,15 +52,24 @@ def main() -> int:
                 continue
             if not args.check:
                 d = OUT / "locked" / task.replace("/", "__")
-                row = json.loads((d / "score.json").read_text(encoding="utf-8"))
-                if row["task"] != task or not (d / "pred.npz").is_file():
+                info = json.loads((d / "gate_decision.json").read_text(encoding="utf-8"))
+                if info["task"] != task or not (d / "pred.npz").is_file():
                     failures.append(task)
                     print(f"MISMATCH {task}", flush=True)
                     continue
+                row = {
+                    "task": info["task"],
+                    "decision": info["decision"],
+                    "wilcoxon_pvalue": info["wilcoxon_pvalue"],
+                    "active_branches": info["active_branches"],
+                    "positive_branches": info["positive_branches"],
+                    "mean_val_delta_pp": info["mean_val_delta_pp"],
+                }
                 done[task] = row
                 print(
                     f"OK {task:26s} | {row['decision']:22s} | p={row['wilcoxon_pvalue']:.5f} | "
-                    f"early={row['early_stopping_baseline']:.3f} | gate={row['wilcoxon_refit_gate']:.3f}",
+                    f"pos={row['positive_branches']}/{row['active_branches']} | "
+                    f"mean_val_delta={row['mean_val_delta_pp']:+.4f}pp",
                     flush=True,
                 )
             else:
@@ -72,24 +81,21 @@ def main() -> int:
             "task",
             "decision",
             "wilcoxon_pvalue",
-            "early_stopping_baseline",
-            "train_val_refit_all",
-            "wilcoxon_refit_gate",
+            "active_branches",
+            "positive_branches",
+            "mean_val_delta_pp",
         ]
-        tmp = OUT / "scores.tmp.csv"
+        tmp = OUT / "decisions.tmp.csv"
         with tmp.open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=fieldnames, lineterminator="\n")
             w.writeheader()
             for t in ordered_tasks:
                 w.writerow(done[t])
-        tmp.replace(OUT / "scores.csv")
-        mean_early = sum(done[t]["early_stopping_baseline"] for t in ordered_tasks) / len(ordered_tasks)
-        mean_refit = sum(done[t]["train_val_refit_all"] for t in ordered_tasks) / len(ordered_tasks)
-        mean_gate = sum(done[t]["wilcoxon_refit_gate"] for t in ordered_tasks) / len(ordered_tasks)
+        tmp.replace(OUT / "decisions.csv")
+        n_refit = sum(1 for t in ordered_tasks if done[t]["decision"] == "TRAIN_VAL_REFIT_CHOSEN")
         print(
-            f"Completed {len(done)}/{len(tasks)} | Macro{len(done)}: "
-            f"early_stopping={mean_early:.4f}% | train_val_refit_all={mean_refit:.4f}% | "
-            f"wilcoxon_refit_gate={mean_gate:.4f}%",
+            f"Completed {len(done)}/{len(tasks)} | TRAIN_VAL_REFIT_CHOSEN={n_refit}/{len(done)} | "
+            f"EARLY_STOPPING_CHOSEN={len(done) - n_refit}/{len(done)}",
             flush=True,
         )
 
