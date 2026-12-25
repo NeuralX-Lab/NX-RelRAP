@@ -1,6 +1,6 @@
 # Relational Retrieval-Augmented Prediction (RelRAP)
 
-RelRAP was proposed by **Neural-X Lab** at the **Institute of AI for Industries, Chinese Academy of Sciences**. It draws inspiration from how the human hippocampus in the medial temporal lobe forms associations and integrates memories across experiences.
+RelRAP was proposed by **Neural-X Lab** at the **Institute of AI for Industries, Chinese Academy of Sciences**. It is a biologically inspired method for augmenting predictions on structured data.
 
 RelRAP connects information across database tables to predict future outcomes. **It identifies associations directly from historical records without training a separate encoder to learn them.**
 
