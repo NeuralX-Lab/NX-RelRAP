@@ -4,6 +4,10 @@ RelRAP was proposed by **Neural-X Lab** at the **Institute of AI for Industries,
 
 RelRAP connects information across database tables to predict future outcomes. **It identifies associations directly from historical records without training a separate encoder to learn them.**
 
+<p align="center">
+  <img src="./RelRAP.gif" alt="RelRAP Framework" width="850">
+</p>
+
 ## RelBench results
 
 In our local evaluation, **RelRAP (Neural-X Lab)** achieved a mean test AUROC of **80.3077%** across all 12 binary classification tasks from seven databases in [RelBench v1](https://star-project.stanford.edu/relbench/).
