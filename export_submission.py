@@ -11,11 +11,11 @@ import os
 
 import numpy as np
 import pandas as pd
-import pyarrow.parquet as pq
 from scipy.special import ndtr
-from sklearn.metrics import roc_auc_score
+from scipy.stats import wilcoxon
 
 ROOT = Path(__file__).resolve().parent
+WILCOXON_ALPHA = 0.01
 
 
 def main() -> None:
@@ -34,7 +34,6 @@ def main() -> None:
     tasks = sorted(k.replace("/tasks/", "/") for k in schema if "/tasks/" in k)
     assert len(tasks) == 12
 
-    scored = []
     for task in tasks:
         ds, tk = task.split("/")
         slug = f"{ds}__{tk}"
@@ -42,12 +41,33 @@ def main() -> None:
         spec = schema[key]
         entity_col, time_col, target_col = spec["entity_col"], spec["time_col"], spec["target_col"]
         test_pq = data_root / key / "test.parquet"
-        pq_cols = pq.read_schema(test_pq).names
-        read_cols = [entity_col, time_col] + ([target_col] if target_col in pq_cols else [])
-        test_df = pd.read_parquet(test_pq, columns=read_cols)
+        # Strictly blind: read only entity and timestamp columns from test.parquet.
+        test_df = pd.read_parquet(test_pq, columns=[entity_col, time_col])
 
-        with np.load(src_dir / "locked" / slug / "pred.npz", allow_pickle=False) as z:
+        task_dir = src_dir / "locked" / slug
+        delta_path = task_dir / "branch_validation_deltas.csv"
+        if delta_path.is_file():
+            delta_df = pd.read_csv(delta_path)
+            assert not delta_df["branch_name"].duplicated().any()
+            assert len(delta_df) in (12, 24), (task, len(delta_df))
+            np.testing.assert_allclose(
+                delta_df["val_auc_full_train_refit"] - delta_df["val_auc_early_stopping"],
+                delta_df["val_auc_delta"],
+                atol=1e-12,
+            )
+            _, pval = wilcoxon(delta_df["val_auc_delta"].to_numpy(float), alternative="greater")
+            expected_decision = "TRAIN_VAL_REFIT_CHOSEN" if float(pval) < WILCOXON_ALPHA else "EARLY_STOPPING_CHOSEN"
+            assert (delta_df["task_decision"] == expected_decision).all(), task
+            gate_path = task_dir / "gate_decision.json"
+            if gate_path.is_file():
+                gate_info = json.loads(gate_path.read_text(encoding="utf-8"))
+                assert gate_info["decision"] == expected_decision, task
+
+        with np.load(task_dir / "pred.npz", allow_pickle=False) as z:
             probit_pred = z[args.key].astype(np.float64)
+            if delta_path.is_file() and args.key == "wilcoxon_refit_gate":
+                chosen_ref = z["train_val_refit_all"] if expected_decision == "TRAIN_VAL_REFIT_CHOSEN" else z["early_stopping_baseline"]
+                np.testing.assert_allclose(z["wilcoxon_refit_gate"], chosen_ref, atol=0.0)
         probs = np.clip(ndtr(probit_pred), 1e-7, 1.0 - 1e-7)
         assert probs.shape == (len(test_df),) and np.isfinite(probs).all()
         assert probs.min() >= 0.0 and probs.max() <= 1.0
@@ -56,21 +76,9 @@ def main() -> None:
         out_df = test_df[[entity_col, time_col]].copy()
         out_df[target_col] = probs
         out_df.to_csv(csv_path, index=False, lineterminator="\n")
+        print(f"CSV OK {slug:30s} | rows={len(test_df):7d}")
 
-        if target_col in pq_cols:
-            y_test = test_df[target_col].to_numpy(int)
-            written = pd.read_csv(csv_path)[target_col].to_numpy(float)
-            sc = float(roc_auc_score(y_test, written) * 100.0)
-            scored.append((task, sc))
-            print(f"CSV OK {slug:30s} | rows={len(written):7d} | test_auroc={sc:.6f}%")
-        else:
-            print(f"CSV OK {slug:30s} | rows={len(test_df):7d} | blind test")
-
-    if len(scored) == 12:
-        m12 = sum(s for _, s in scored) / 12.0
-        m11 = sum(s for t, s in scored if t != "rel-amazon/item-churn") / 11.0
-        print(f"\nExported 12 official CSVs -> {out_dir}")
-        print(f"CSV Round-Trip Macro-11 (excl. rel-amazon/item-churn) = {m11:.6f}% | Macro-12 = {m12:.6f}%")
+    print(f"\nExported 12 official blind submission CSVs -> {out_dir}")
 
 
 if __name__ == "__main__":

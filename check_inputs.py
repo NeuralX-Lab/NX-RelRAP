@@ -10,7 +10,7 @@ for t in ALL_12_TASKS:
     d=root/'locked'/s
     seeds=seeds_for(t)
     assert json.loads((d/'weights.json').read_text())['seeds']==seeds==[42,43,44,45],t
-    assert (d/'score.json').exists() and len(list(d.glob('*.npz')))==25,t
+    assert (d/'weights.json').exists() and (d/'pred.npz').exists() and len(list(d.glob('*.npz')))==25,t
     spec=json.loads((root/'ratio2'/s/'spec.json').read_text())
     assert spec['policy']=='corr50_free16_v1' and len(set(spec['cols']))==16 and spec['cols']==json.loads((root/'base'/s/'ce_audit.json').read_text())['cols'],t
     with np.load(root/'base'/s/'stage2_feats.npz') as z:
