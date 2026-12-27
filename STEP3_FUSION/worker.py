@@ -22,13 +22,16 @@ def preflight(t):
     class Both:
         def update(self,b):original.update(b);latest.update(b)
     digest=Both()
+    # The estimator grouping can affect predictions. Keep cache checks mode-specific.
+    est_chunk = max(0, int(os.getenv("RF_ESTIMATOR_CHUNK", "0")))
+    digest.update(f"RF_ESTIMATOR_CHUNK={est_chunk}\n".encode("ascii"))
     for code in sorted(Path('.').glob('*.py'))+[Path('work/cache_io.py')]:
         latest.update(code.read_bytes())
         prev=code.with_suffix('.py.original')
         if code.name!='corr_select.py':original.update((prev if prev.exists() else code).read_bytes())
     import numpy as np
     for root in roots:
-        hits=[x for x in (root/slug).rglob("feature_cache") if (x.parent/"features.json").is_file() and (x/"joined_train.npy").exists()]
+        hits=[x for x in (root/slug).rglob("feature_cache") if not any(part.startswith("_previous_") for part in x.relative_to(root / slug).parts) and (x.parent/"features.json").is_file() and (x/"joined_train.npy").exists()]
         if hits:break
     if len(hits)!=1:raise ValueError(f"{slug} missing or ambiguous J30 cache: {hits}")
     cache=hits[0]

@@ -4,20 +4,20 @@ Strictly uses validation labels only for gating and fusion (zero test-label leak
 strictly per-row inductive test inference with zero cross-test-row statistics):
   1. Loads all 24 early-stopping branch checkpoints from STEP3_FUSION and all 24 fixed-round
      refit checkpoints (full-train validation dry-run + train+val refit) from STEP4_REFIT.
-  2. For every active branch (all 24 branches, or the 12 standalone branches when residual
-     branches are dropped due to low Kumo OOF coverage), computes the validation AUROC delta:
+  2. For all 24 branches uniformly across every task, computes the validation AUROC delta:
          val_auc_delta = AUROC(val, full_train_refit) - AUROC(val, early_stopping)
   3. Applies a deterministic one-sided paired Wilcoxon signed-rank consistency gate across
-     all active branches:
+     all 24 branches:
          scipy.stats.wilcoxon(val_auc_deltas, alternative="greater")
      - If wilcoxon_pvalue < 0.01 -> decision = "TRAIN_VAL_REFIT_CHOSEN":
-       all active branches adopt STEP4 full-train validation predictions and train+val test
+       all branches adopt STEP4 full-train validation predictions and train+val test
        predictions directly (strictly per-row inductive, zero cross-test-row statistics).
      - Otherwise                 -> decision = "EARLY_STOPPING_CHOSEN":
-       all active branches remain on STEP3 early-stopping checkpoints.
-  4. Fuses the 4-seed Kumo foundation column with the 5 natural branch groups via
-     validation-fitted hierarchical probit group fusion and 5-fold OOF-shrunk non-negative
-     Fisher weighting with an EB-shrunk boundary-uncertainty gate.
+       all branches remain on STEP3 early-stopping checkpoints.
+  4. Fuses the 4-seed Kumo foundation column with the natural branch groups via
+     validation-fitted hierarchical probit group fusion (dropping residual branches in
+     fusion when Kumo train OOF covers < 50% and < 50,000 rows) and 5-fold OOF-shrunk
+     non-negative Fisher weighting with an EB-shrunk boundary-uncertainty gate.
 """
 from pathlib import Path
 import argparse
@@ -172,24 +172,22 @@ def run(task: str, check_only: bool) -> None:
 
         train_val_refit_pool[branch_name] = np.r_[val_full_train, test_train_val]
 
-        is_active = not (drop_residual_branches and "_TR_" in branch_name)
         auc_early = fast_auc(y_val_bool, val_early)
         auc_full_train = fast_auc(y_val_bool, val_full_train)
         delta = auc_full_train - auc_early
-        if is_active:
-            active_deltas.append(delta)
-            branch_rows.append(
-                dict(
-                    branch_name=branch_name,
-                    val_auc_early_stopping=auc_early,
-                    val_auc_full_train_refit=auc_full_train,
-                    val_auc_delta=delta,
-                )
+        active_deltas.append(delta)
+        branch_rows.append(
+            dict(
+                branch_name=branch_name,
+                val_auc_early_stopping=auc_early,
+                val_auc_full_train_refit=auc_full_train,
+                val_auc_delta=delta,
             )
+        )
 
     print(
-        f"{task} | n_val={n_val} n_test={n_test} active_branches={len(active_deltas)} "
-        f"drop_residual={drop_residual_branches}",
+        f"{task} | n_val={n_val} n_test={n_test} wilcoxon_branches={len(active_deltas)} "
+        f"drop_residual_in_fusion={drop_residual_branches}",
         flush=True,
     )
     if check_only:
@@ -205,7 +203,10 @@ def run(task: str, check_only: bool) -> None:
 
     # Task-level one-sided paired Wilcoxon signed-rank consistency gate on validation AUROC deltas
     deltas_arr = np.asarray(active_deltas, dtype=float)
-    wilcoxon_stat, wilcoxon_pvalue = wilcoxon(deltas_arr, alternative="greater")
+    if np.allclose(deltas_arr, 0.0):
+        wilcoxon_stat, wilcoxon_pvalue = 0.0, 1.0
+    else:
+        wilcoxon_stat, wilcoxon_pvalue = wilcoxon(deltas_arr, alternative="greater")
     wilcoxon_pvalue = float(wilcoxon_pvalue)
     decision = "TRAIN_VAL_REFIT_CHOSEN" if wilcoxon_pvalue < WILCOXON_ALPHA else "EARLY_STOPPING_CHOSEN"
 

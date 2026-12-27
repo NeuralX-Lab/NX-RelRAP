@@ -222,31 +222,59 @@ def main():
                 context = context.unflatten(0, (num_estimators, args.context_size))
                 num_estimators = None
 
-        model.clear()
-        ctx_t, rel_t = sampler(context, **kwargs).to(device)
-        with torch.amp.autocast(device.type, torch.float16, enabled=(device.type == "cuda")):
-            model.fit(
-                x=ctx_t.drop_columns(task.target_col),
-                y=ctx_t[task.target_col],
-                related_tables=rel_t,
-                num_estimators=num_estimators,
-            )
+        def _run_one(sub_ctx, sub_n_est, sub_num_estimators):
+            model.clear()
+            ctx_t, rel_t = sampler(sub_ctx, **kwargs).to(device)
+            with torch.amp.autocast(device.type, torch.float16, enabled=(device.type == "cuda")):
+                model.fit(
+                    x=ctx_t.drop_columns(task.target_col),
+                    y=ctx_t[task.target_col],
+                    related_tables=rel_t,
+                    num_estimators=sub_num_estimators,
+                )
+            del ctx_t, rel_t
+            parts = []
+            with torch.no_grad(), torch.amp.autocast(device.type, torch.float16, enabled=(device.type == "cuda")):
+                for batch in query.split(args.batch_size, -2):
+                    x = batch.drop_columns(target)
+                    if sub_num_estimators is None:
+                        x = x.expand(sub_n_est, *x.size())
+                    pred = model.predict(*sampler(x, **kwargs).to(device))
+                    if oof and len(pred.column_names)==1:
+                        print("OOF block skipped: sampled context returned one class",pred.column_names,flush=True)
+                        return None
+                    key=positive_column(pred.column_names)
+                    score=pred[key].numerical.squeeze(-1)
+                    a = score.detach().float().cpu().flatten().numpy()
+                    parts.append(a)
+            model.clear()
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
+            return np.concatenate(parts)
 
-        parts = []
-        with torch.no_grad(), torch.amp.autocast(device.type, torch.float16, enabled=(device.type == "cuda")):
-            for batch in query.split(args.batch_size, -2):
-                x = batch.drop_columns(target)
-                if num_estimators is None:
-                    x = x.expand(n_est, *x.size())
-                pred = model.predict(*sampler(x, **kwargs).to(device))
-                if oof and len(pred.column_names)==1:
-                    print("OOF block skipped: sampled context returned one class",pred.column_names,flush=True)
-                    return None
-                key=positive_column(pred.column_names)
-                score=pred[key].numerical.squeeze(-1)
-                a = score.detach().float().cpu().flatten().numpy()
-                parts.append(a)
-        return np.concatenate(parts)
+        est_chunk = int(os.getenv("RF_ESTIMATOR_CHUNK", "0"))
+        if est_chunk <= 0 or n_est <= est_chunk:
+            return _run_one(context, n_est, num_estimators)
+
+        logit_sum = None
+        weight_sum = 0
+        for s0 in range(0, n_est, est_chunk):
+            s1 = min(n_est, s0 + est_chunk)
+            sub_k = s1 - s0
+            if num_estimators is None:
+                sub_ctx = context[s0] if sub_k == 1 else context[s0:s1]
+                sub_num = 1 if sub_k == 1 else None
+            else:
+                sub_ctx = context
+                sub_num = sub_k
+            p_sub = _run_one(sub_ctx, sub_k, sub_num)
+            if p_sub is None:
+                return None
+            p_clip = np.clip(p_sub.astype(np.float64), 1e-6, 1.0 - 1e-6)
+            lg = np.log(p_clip / (1.0 - p_clip))
+            logit_sum = lg * sub_k if logit_sum is None else (logit_sum + lg * sub_k)
+            weight_sum += sub_k
+        return (1.0 / (1.0 + np.exp(-(logit_sum / weight_sum)))).astype(np.float32)
 
     def build_tt(end: int, start_mask: int, width: int):
         eff_w = 0 if width == 0 else min(width, X_ce.shape[1])

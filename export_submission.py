@@ -49,14 +49,15 @@ def main() -> None:
         if delta_path.is_file():
             delta_df = pd.read_csv(delta_path)
             assert not delta_df["branch_name"].duplicated().any()
-            assert len(delta_df) in (12, 24), (task, len(delta_df))
+            assert len(delta_df) == 24, (task, len(delta_df))
             np.testing.assert_allclose(
                 delta_df["val_auc_full_train_refit"] - delta_df["val_auc_early_stopping"],
                 delta_df["val_auc_delta"],
                 atol=1e-12,
             )
-            _, pval = wilcoxon(delta_df["val_auc_delta"].to_numpy(float), alternative="greater")
-            expected_decision = "TRAIN_VAL_REFIT_CHOSEN" if float(pval) < WILCOXON_ALPHA else "EARLY_STOPPING_CHOSEN"
+            d_arr = delta_df["val_auc_delta"].to_numpy(float)
+            pval = 1.0 if np.allclose(d_arr, 0.0) else float(wilcoxon(d_arr, alternative="greater")[1])
+            expected_decision = "TRAIN_VAL_REFIT_CHOSEN" if pval < WILCOXON_ALPHA else "EARLY_STOPPING_CHOSEN"
             assert (delta_df["task_decision"] == expected_decision).all(), task
             gate_path = task_dir / "gate_decision.json"
             if gate_path.is_file():

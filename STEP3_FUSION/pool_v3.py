@@ -76,7 +76,7 @@ def load_j30_blocks(
         found = [
             p
             for p in search_root.rglob("feature_cache")
-            if (p.parent / "features.json").is_file() and (p / "joined_train.npy").is_file()
+            if not any(part.startswith("_previous_") for part in p.relative_to(search_root).parts) and (p.parent / "features.json").is_file() and (p / "joined_train.npy").is_file()
         ]
         if found:
             hits = found
